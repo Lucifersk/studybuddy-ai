@@ -32,6 +32,18 @@ button { color: inherit; }
 .brand-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; color: white; background: linear-gradient(145deg,#4a76ef,#3153bd); box-shadow: 0 8px 18px rgba(65,105,225,.24); }
 .session-pill { display: inline-flex; align-items: center; gap: 8px; color: #637087; font-size: 12px; font-weight: 700; padding: 8px 12px; border: 1px solid var(--line); border-radius: 99px; background: rgba(255,255,255,.7); }
 .session-pill i { width: 7px; height: 7px; border-radius: 50%; background: #27b785; box-shadow: 0 0 0 3px #ddf7ed; }
+.topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; min-width: 0; }
+.auth-link,.auth-button { min-height: 36px; display: inline-flex; align-items: center; justify-content: center; padding: 0 12px; border-radius: 10px; font-size: 11px; font-weight: 800; text-decoration: none; transition: .18s; }
+.auth-link { color: #637087; border: 1px solid transparent; }
+.auth-link:hover { color: var(--blue); border-color: #dce3ed; background: rgba(255,255,255,.74); }
+.auth-button { color: white; border: 1px solid var(--blue); background: var(--blue); box-shadow: 0 7px 16px rgba(65,105,225,.19); }
+.auth-button:hover { background: var(--blue-dark); }
+.auth-account { min-width: 0; max-width: 260px; display: flex; align-items: center; gap: 9px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.78); }
+.auth-account > i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #27b785; box-shadow: 0 0 0 3px #ddf7ed; }
+.auth-account span,.auth-account small,.auth-account b { min-width: 0; display: block; }
+.auth-account small { color: #8a95a8; font-size: 8px; font-weight: 850; letter-spacing: .08em; text-transform: uppercase; }
+.auth-account b { max-width: 190px; overflow: hidden; margin-top: 2px; color: #39455c; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.auth-link:focus-visible,.auth-button:focus-visible { outline: 3px solid #cfd9ff; outline-offset: 2px; }
 .hero { max-width: 760px; text-align: center; margin: 48px auto 36px; padding: 0 24px; }
 .eyebrow { width: fit-content; margin: 0 auto 18px; padding: 7px 13px; border-radius: 99px; background: #ecf1ff; color: #405db3; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
 .eyebrow span { margin-right: 6px; }
@@ -170,7 +182,12 @@ textarea:focus { border-color: #7896ed; box-shadow: 0 0 0 4px #edf1ff; }
 .generation-source { position: fixed; right: 18px; bottom: 14px; margin: 0; padding: 7px 10px; color: #738096; border: 1px solid #e0e5ed; border-radius: 99px; background: rgba(255,255,255,.9); font-size: 9px; font-weight: 700; backdrop-filter: blur(8px); }
 @media (max-width: 680px) {
   .topbar { height: 64px; padding: 0 18px; }
-  .session-pill { display: none; }
+  .topbar-actions .session-pill { display: none; }
+  .topbar-actions { gap: 5px; }
+  .auth-link,.auth-button { min-height: 34px; padding: 0 9px; font-size: 10px; }
+  .auth-account { max-width: 105px; padding: 7px 9px; }
+  .auth-account b { display: none; }
+  .auth-account small { font-size: 9px; }
   .hero { margin-top: 38px; }
   .hero h1 { font-size: 43px; letter-spacing: -2.5px; }
   .hero p { font-size: 15px; }
