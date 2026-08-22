@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Flashcard } from "../types";
 
-type Props = { cards: Flashcard[]; onStartOver: () => void; };
+type Props = { cards: Flashcard[]; onStartOver: () => void; savePanel?: ReactNode; };
 
-export function FlashcardScreen({ cards, onStartOver }: Props) {
+export function FlashcardScreen({ cards, onStartOver, savePanel }: Props) {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [known, setKnown] = useState<Set<number>>(new Set());
@@ -43,6 +43,7 @@ export function FlashcardScreen({ cards, onStartOver }: Props) {
         <div><span className="step-label">Flashcard review</span><h1>Master the key ideas</h1></div>
         <button className="text-button" onClick={onStartOver}>↙ Start over</button>
       </header>
+      {savePanel}
       <div className="progress-meta"><span>Card {index + 1} of {cards.length}</span><span>{known.size} known · {unknown.size} to review</span></div>
       <div className="progress-track"><i style={{ width: `${((index + 1) / cards.length) * 100}%` }} /></div>
 

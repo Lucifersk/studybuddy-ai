@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { QuizQuestion } from "../types";
 
 type Props = {
   questions: QuizQuestion[];
   onComplete: (answers: number[]) => void;
   onStartOver: () => void;
+  savePanel?: ReactNode;
 };
 
-export function QuizScreen({ questions, onComplete, onStartOver }: Props) {
+export function QuizScreen({ questions, onComplete, onStartOver, savePanel }: Props) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<number[]>(Array(questions.length).fill(-1));
   const selected = answers[index];
@@ -26,6 +27,7 @@ export function QuizScreen({ questions, onComplete, onStartOver }: Props) {
         <div><span className="step-label">Knowledge check</span><h1>Put your learning to the test</h1></div>
         <button className="text-button" onClick={onStartOver}>↙ Start over</button>
       </header>
+      {savePanel}
       <div className="progress-meta"><span>Question {index + 1} of {questions.length}</span><span>{Math.round(((index + 1) / questions.length) * 100)}% complete</span></div>
       <div className="progress-track"><i style={{ width: `${((index + 1) / questions.length) * 100}%` }} /></div>
 

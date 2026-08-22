@@ -1,0 +1,404 @@
+import type { Flashcard, MaterialSource, PdfStudyMode, QuizQuestion } from "../types";
+
+export type D1PreparedStatementLike = {
+  bind(...values: unknown[]): D1PreparedStatementLike;
+  first<T = Record<string, unknown>>(columnName?: string): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  run(): Promise<unknown>;
+};
+
+export type D1DatabaseLike = {
+  prepare(query: string): D1PreparedStatementLike;
+  batch(statements: D1PreparedStatementLike[]): Promise<unknown[]>;
+};
+
+export type StudySourceInput = {
+  title: string;
+  sourceType: MaterialSource;
+  sourceText: string;
+  sourceFileName: string | null;
+  sourcePageCount: number | null;
+  sourceWordCount: number;
+  pdfStudyMode: PdfStudyMode | null;
+  selectedPageStart: number | null;
+  selectedPageEnd: number | null;
+  studiedWordCount: number;
+};
+
+export type SaveStudySetInput = StudySourceInput & {
+  clientSaveKey: string;
+  studySetId: string | null;
+  contentType: "flashcards" | "quiz";
+  flashcards: Flashcard[];
+  quiz: QuizQuestion[];
+};
+
+export type SaveQuizAttemptInput = {
+  studySetId: string;
+  clientAttemptKey: string;
+  answers: number[];
+};
+
+type StudySetRow = {
+  id: string;
+  user_id: string;
+  title: string;
+  source_type: MaterialSource;
+  source_text: string;
+  source_file_name: string | null;
+  source_page_count: number | null;
+  source_word_count: number;
+  pdf_study_mode: PdfStudyMode | null;
+  selected_page_start: number | null;
+  selected_page_end: number | null;
+  studied_word_count: number;
+  created_at: number;
+  updated_at: number;
+};
+
+type QuizRow = {
+  id: string;
+  question: string;
+  options_json: string;
+  correct_index: number;
+  position: number;
+  created_at?: number;
+};
+
+type AttemptRow = {
+  id: string;
+  study_set_id: string;
+  score: number;
+  total_questions: number;
+  percentage: number;
+  completed_at: number;
+};
+
+export class StudyPersistenceError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+    this.name = "StudyPersistenceError";
+  }
+}
+
+const ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+const MAX_SOURCE_CHARS = 2_000_000;
+
+function objectValue(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new StudyPersistenceError("The save request is invalid.", 400);
+  }
+  if ("userId" in value) {
+    throw new StudyPersistenceError("User identity must come from the authenticated session.", 400);
+  }
+  return value as Record<string, unknown>;
+}
+
+function requiredString(value: unknown, label: string, max: number): string {
+  if (typeof value !== "string") throw new StudyPersistenceError(`${label} is required.`, 400);
+  const clean = value.trim();
+  if (!clean || clean.length > max) throw new StudyPersistenceError(`${label} is invalid.`, 400);
+  return clean;
+}
+
+function nullableString(value: unknown, label: string, max: number): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  return requiredString(value, label, max);
+}
+
+function integerValue(value: unknown, label: string, min: number, max: number): number {
+  if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
+    throw new StudyPersistenceError(`${label} is invalid.`, 400);
+  }
+  return value as number;
+}
+
+function nullableInteger(value: unknown, label: string, min: number, max: number): number | null {
+  if (value === null || value === undefined) return null;
+  return integerValue(value, label, min, max);
+}
+
+function identifier(value: unknown, label: string, nullable = false): string | null {
+  if (nullable && (value === null || value === undefined || value === "")) return null;
+  if (typeof value !== "string" || !ID_PATTERN.test(value)) {
+    throw new StudyPersistenceError(`${label} is invalid.`, 400);
+  }
+  return value;
+}
+
+function parseFlashcards(value: unknown): Flashcard[] {
+  if (!Array.isArray(value) || value.length < 4 || value.length > 100) {
+    throw new StudyPersistenceError("Save between 4 and 100 flashcards.", 400);
+  }
+  return value.map((item) => {
+    const row = objectValue(item);
+    return {
+      question: requiredString(row.question, "Flashcard question", 4_000),
+      answer: requiredString(row.answer, "Flashcard answer", 8_000),
+    };
+  });
+}
+
+function parseQuiz(value: unknown): QuizQuestion[] {
+  if (!Array.isArray(value) || value.length < 4 || value.length > 100) {
+    throw new StudyPersistenceError("Save between 4 and 100 quiz questions.", 400);
+  }
+  return value.map((item) => {
+    const row = objectValue(item);
+    if (!Array.isArray(row.options) || row.options.length !== 4) {
+      throw new StudyPersistenceError("Every quiz question must have exactly 4 options.", 400);
+    }
+    return {
+      question: requiredString(row.question, "Quiz question", 4_000),
+      options: row.options.map((option) => requiredString(option, "Quiz option", 2_000)),
+      correctIndex: integerValue(row.correctIndex, "Correct answer", 0, 3),
+    };
+  });
+}
+
+export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
+  const row = objectValue(value);
+  const sourceType = row.sourceType;
+  if (sourceType !== "manual" && sourceType !== "pdf") {
+    throw new StudyPersistenceError("Source type is invalid.", 400);
+  }
+  const contentType = row.contentType;
+  if (contentType !== "flashcards" && contentType !== "quiz") {
+    throw new StudyPersistenceError("Study content type is invalid.", 400);
+  }
+  const pdfStudyMode = row.pdfStudyMode;
+  if (pdfStudyMode !== null && pdfStudyMode !== undefined && pdfStudyMode !== "complete" && pdfStudyMode !== "selected" && pdfStudyMode !== "first-2000") {
+    throw new StudyPersistenceError("PDF study mode is invalid.", 400);
+  }
+
+  const parsed: SaveStudySetInput = {
+    clientSaveKey: identifier(row.clientSaveKey, "Save key")!,
+    studySetId: identifier(row.studySetId, "Study set", true),
+    title: requiredString(row.title, "Title", 120),
+    sourceType,
+    sourceText: requiredString(row.sourceText, "Source text", MAX_SOURCE_CHARS),
+    sourceFileName: nullableString(row.sourceFileName, "Source filename", 255),
+    sourcePageCount: nullableInteger(row.sourcePageCount, "Source page count", 1, 100),
+    sourceWordCount: integerValue(row.sourceWordCount, "Source word count", 1, 500_000),
+    pdfStudyMode: pdfStudyMode ?? null,
+    selectedPageStart: nullableInteger(row.selectedPageStart, "Selected page start", 1, 100),
+    selectedPageEnd: nullableInteger(row.selectedPageEnd, "Selected page end", 1, 100),
+    studiedWordCount: integerValue(row.studiedWordCount, "Studied word count", 1, 500_000),
+    contentType,
+    flashcards: contentType === "flashcards" ? parseFlashcards(row.flashcards) : [],
+    quiz: contentType === "quiz" ? parseQuiz(row.quiz) : [],
+  };
+
+  if (sourceType === "manual" && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd)) {
+    throw new StudyPersistenceError("Manual notes cannot include PDF metadata.", 400);
+  }
+  if (sourceType === "pdf" && (!parsed.sourceFileName || !parsed.sourcePageCount || !parsed.pdfStudyMode)) {
+    throw new StudyPersistenceError("PDF metadata is incomplete.", 400);
+  }
+  if (parsed.pdfStudyMode === "selected") {
+    if (!parsed.selectedPageStart || !parsed.selectedPageEnd || parsed.selectedPageEnd < parsed.selectedPageStart || parsed.selectedPageEnd > (parsed.sourcePageCount ?? 0)) {
+      throw new StudyPersistenceError("Selected PDF page range is invalid.", 400);
+    }
+  } else if (parsed.selectedPageStart || parsed.selectedPageEnd) {
+    throw new StudyPersistenceError("Page range is only valid for selected-page PDF study.", 400);
+  }
+  return parsed;
+}
+
+export function parseQuizAttemptInput(value: unknown): SaveQuizAttemptInput {
+  const row = objectValue(value);
+  if (!Array.isArray(row.answers) || row.answers.length < 4 || row.answers.length > 100) {
+    throw new StudyPersistenceError("Quiz answers are invalid.", 400);
+  }
+  return {
+    studySetId: identifier(row.studySetId, "Study set")!,
+    clientAttemptKey: identifier(row.clientAttemptKey, "Attempt key")!,
+    answers: row.answers.map((answer) => integerValue(answer, "Selected answer", 0, 3)),
+  };
+}
+
+async function ownedStudySet(db: D1DatabaseLike, userId: string, id: string): Promise<StudySetRow> {
+  const row = await db.prepare("SELECT * FROM study_sets WHERE id = ? AND user_id = ? LIMIT 1").bind(id, userId).first<StudySetRow>();
+  if (!row) throw new StudyPersistenceError("Study set not found.", 404);
+  return row;
+}
+
+async function studySetBySaveKey(db: D1DatabaseLike, userId: string, key: string): Promise<{ id: string; updated_at: number } | null> {
+  return db.prepare("SELECT id, updated_at FROM study_sets WHERE user_id = ? AND client_save_key = ? LIMIT 1").bind(userId, key).first<{ id: string; updated_at: number }>();
+}
+
+function sourceValues(input: SaveStudySetInput): unknown[] {
+  return [
+    input.title,
+    input.sourceType,
+    input.sourceText,
+    input.sourceFileName,
+    input.sourcePageCount,
+    input.sourceWordCount,
+    input.pdfStudyMode,
+    input.selectedPageStart,
+    input.selectedPageEnd,
+    input.studiedWordCount,
+  ];
+}
+
+function contentStatements(db: D1DatabaseLike, input: SaveStudySetInput, studySetId: string, now: number, replace: boolean): D1PreparedStatementLike[] {
+  const statements: D1PreparedStatementLike[] = [];
+  if (input.contentType === "flashcards") {
+    if (replace) statements.push(db.prepare("DELETE FROM flashcards WHERE study_set_id = ?").bind(studySetId));
+    input.flashcards.forEach((card, position) => {
+      statements.push(db.prepare("INSERT INTO flashcards (id, study_set_id, question, answer, position, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), studySetId, card.question, card.answer, position, now));
+    });
+  } else {
+    if (replace) statements.push(db.prepare("DELETE FROM quiz_questions WHERE study_set_id = ?").bind(studySetId));
+    input.quiz.forEach((question, position) => {
+      statements.push(db.prepare("INSERT INTO quiz_questions (id, study_set_id, question, options_json, correct_index, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), studySetId, question.question, JSON.stringify(question.options), question.correctIndex, position, now));
+    });
+  }
+  return statements;
+}
+
+export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput: unknown) {
+  const input = parseSaveStudySetInput(rawInput);
+  let studySetId = input.studySetId;
+  if (studySetId) {
+    await ownedStudySet(db, userId, studySetId);
+  } else {
+    const existing = await studySetBySaveKey(db, userId, input.clientSaveKey);
+    if (existing) return { studySetId: existing.id, savedAt: existing.updated_at, duplicate: true };
+  }
+
+  const now = Date.now();
+  if (studySetId) {
+    const statements = [
+      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(...sourceValues(input), now, studySetId, userId),
+      ...contentStatements(db, input, studySetId, now, true),
+    ];
+    await db.batch(statements);
+    return { studySetId, savedAt: now, duplicate: false };
+  }
+
+  studySetId = crypto.randomUUID();
+  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
+  try {
+    await db.batch([insert, ...contentStatements(db, input, studySetId, now, false)]);
+    return { studySetId, savedAt: now, duplicate: false };
+  } catch (error) {
+    const existing = await studySetBySaveKey(db, userId, input.clientSaveKey);
+    if (existing) return { studySetId: existing.id, savedAt: now, duplicate: true };
+    throw error;
+  }
+}
+
+function parseOptions(raw: string): string[] {
+  try {
+    const options = JSON.parse(raw) as unknown;
+    if (!Array.isArray(options) || options.length !== 4 || options.some((option) => typeof option !== "string")) throw new Error();
+    return options;
+  } catch {
+    throw new StudyPersistenceError("Saved quiz data is invalid.", 500);
+  }
+}
+
+export async function getStudySet(db: D1DatabaseLike, userId: string, id: string) {
+  if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
+  const studySet = await ownedStudySet(db, userId, id);
+  const [cardsResult, quizResult, attemptsResult, answersResult] = await Promise.all([
+    db.prepare("SELECT id, question, answer, position, created_at FROM flashcards WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<Record<string, unknown>>(),
+    db.prepare("SELECT id, question, options_json, correct_index, position, created_at FROM quiz_questions WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<QuizRow>(),
+    db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE study_set_id = ? AND user_id = ? ORDER BY completed_at DESC").bind(id, userId).all<AttemptRow>(),
+    db.prepare("SELECT qa.id, qa.attempt_id, qa.question_id, qa.selected_index, qa.was_correct FROM quiz_answers qa INNER JOIN quiz_attempts a ON a.id = qa.attempt_id WHERE a.study_set_id = ? AND a.user_id = ? ORDER BY a.completed_at DESC, qa.rowid ASC").bind(id, userId).all<Record<string, unknown>>(),
+  ]);
+  return {
+    studySet: {
+      id: studySet.id,
+      title: studySet.title,
+      sourceType: studySet.source_type,
+      sourceText: studySet.source_text,
+      sourceFileName: studySet.source_file_name,
+      sourcePageCount: studySet.source_page_count,
+      sourceWordCount: studySet.source_word_count,
+      pdfStudyMode: studySet.pdf_study_mode,
+      selectedPageStart: studySet.selected_page_start,
+      selectedPageEnd: studySet.selected_page_end,
+      studiedWordCount: studySet.studied_word_count,
+      createdAt: new Date(studySet.created_at).toISOString(),
+      updatedAt: new Date(studySet.updated_at).toISOString(),
+    },
+    flashcards: cardsResult.results,
+    quiz: quizResult.results.map((question) => ({
+      id: question.id,
+      question: question.question,
+      options: parseOptions(question.options_json),
+      correctIndex: integerValue(question.correct_index, "Saved correct answer", 0, 3),
+      position: question.position,
+    })),
+    attempts: attemptsResult.results.map((attempt) => ({
+      id: attempt.id,
+      score: attempt.score,
+      totalQuestions: attempt.total_questions,
+      percentage: attempt.percentage,
+      completedAt: new Date(attempt.completed_at).toISOString(),
+    })),
+    answers: answersResult.results,
+  };
+}
+
+export async function renameStudySet(db: D1DatabaseLike, userId: string, id: string, rawInput: unknown) {
+  if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
+  const row = objectValue(rawInput);
+  const title = requiredString(row.title, "Title", 120);
+  await ownedStudySet(db, userId, id);
+  const updatedAt = Date.now();
+  await db.prepare("UPDATE study_sets SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(title, updatedAt, id, userId).run();
+  return { studySetId: id, title, updatedAt };
+}
+
+export async function deleteStudySet(db: D1DatabaseLike, userId: string, id: string) {
+  if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
+  await ownedStudySet(db, userId, id);
+  await db.prepare("DELETE FROM study_sets WHERE id = ? AND user_id = ?").bind(id, userId).run();
+}
+
+export async function saveQuizAttempt(db: D1DatabaseLike, userId: string, rawInput: unknown) {
+  const input = parseQuizAttemptInput(rawInput);
+  const existing = await db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE user_id = ? AND client_attempt_key = ? LIMIT 1")
+    .bind(userId, input.clientAttemptKey).first<AttemptRow>();
+  if (existing) return { attemptId: existing.id, score: existing.score, totalQuestions: existing.total_questions, percentage: existing.percentage, completedAt: existing.completed_at, duplicate: true };
+
+  const questions = await db.prepare("SELECT q.id, q.correct_index, q.position FROM quiz_questions q INNER JOIN study_sets s ON s.id = q.study_set_id WHERE q.study_set_id = ? AND s.user_id = ? ORDER BY q.position ASC")
+    .bind(input.studySetId, userId).all<{ id: string; correct_index: number; position: number }>();
+  if (!questions.results.length) {
+    await ownedStudySet(db, userId, input.studySetId);
+    throw new StudyPersistenceError("This study set does not contain a saved quiz.", 400);
+  }
+  if (input.answers.length !== questions.results.length) {
+    throw new StudyPersistenceError("The number of answers does not match this quiz.", 400);
+  }
+
+  const score = questions.results.reduce((total, question, index) => total + (question.correct_index === input.answers[index] ? 1 : 0), 0);
+  const totalQuestions = questions.results.length;
+  const percentage = Math.round((score / totalQuestions) * 100);
+  const attemptId = crypto.randomUUID();
+  const completedAt = Date.now();
+  const statements = [
+    db.prepare("INSERT INTO quiz_attempts (id, study_set_id, user_id, client_attempt_key, score, total_questions, percentage, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(attemptId, input.studySetId, userId, input.clientAttemptKey, score, totalQuestions, percentage, completedAt),
+    ...questions.results.map((question, index) => db.prepare("INSERT INTO quiz_answers (id, attempt_id, question_id, selected_index, was_correct) VALUES (?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), attemptId, question.id, input.answers[index], input.answers[index] === question.correct_index ? 1 : 0)),
+  ];
+  try {
+    await db.batch(statements);
+    return { attemptId, score, totalQuestions, percentage, completedAt, duplicate: false };
+  } catch (error) {
+    const duplicate = await db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE user_id = ? AND client_attempt_key = ? LIMIT 1")
+      .bind(userId, input.clientAttemptKey).first<AttemptRow>();
+    if (duplicate) return { attemptId: duplicate.id, score: duplicate.score, totalQuestions: duplicate.total_questions, percentage: duplicate.percentage, completedAt: duplicate.completed_at, duplicate: true };
+    throw error;
+  }
+}

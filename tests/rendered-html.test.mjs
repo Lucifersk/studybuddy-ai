@@ -86,3 +86,22 @@ test("keeps auth identity server-side and preserves local study state across aut
   assert.match(app, /sessionStorage\.removeItem\(AUTH_STUDY_SESSION_KEY/);
   assert.doesNotMatch(app, /password|auth.*secret/i);
 });
+
+test("keeps persistence behind authenticated server routes and a dedicated data layer", async () => {
+  const [studyRoute, detailRoute, attemptRoute, persistence, client, schema, hosting] = await Promise.all([
+    readFile(new URL("../app/api/study-sets/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/study-sets/[id]/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/quiz-attempts/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/services/studyPersistence.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/services/studyPersistenceClient.ts", import.meta.url), "utf8"),
+    readFile(new URL("../db/schema.ts", import.meta.url), "utf8"),
+    readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
+  ]);
+  for (const route of [studyRoute, detailRoute, attemptRoute]) assert.match(route, /authenticatedPersistenceContext/);
+  assert.match(persistence, /WHERE id = \? AND user_id = \?/);
+  assert.match(persistence, /db\.batch\(/);
+  assert.doesNotMatch(client, /userId/);
+  assert.match(schema, /studySets/);
+  assert.match(schema, /quizAttempts/);
+  assert.equal(JSON.parse(hosting).d1, "DB");
+});

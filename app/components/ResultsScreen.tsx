@@ -7,9 +7,11 @@ type Props = {
   answers: number[];
   onRetry: () => void;
   onNewNotes: () => void;
+  persistenceMessage?: string;
+  persistenceWarning?: boolean;
 };
 
-export function ResultsScreen({ questions, answers, onRetry, onNewNotes }: Props) {
+export function ResultsScreen({ questions, answers, onRetry, onNewNotes, persistenceMessage, persistenceWarning }: Props) {
   const score = questions.reduce((total, question, index) => total + (question.correctIndex === answers[index] ? 1 : 0), 0);
   const percentage = Math.round((score / questions.length) * 100);
   const message = percentage >= 80 ? "Excellent work!" : percentage >= 60 ? "Nice progress!" : "Keep going — you’re learning!";
@@ -27,6 +29,7 @@ export function ResultsScreen({ questions, answers, onRetry, onNewNotes }: Props
         <button className="primary-button" onClick={onRetry}>↻ Retry quiz</button>
         <button className="secondary-button" onClick={onNewNotes}>＋ Try new notes</button>
       </div>
+      {persistenceMessage && <p className={persistenceWarning ? "attempt-message warning" : "attempt-message"} role={persistenceWarning ? "alert" : "status"}>{persistenceMessage}</p>}
 
       <div className="answer-review">
         <div className="review-heading"><div><span className="step-label">Answer review</span><h2>See what you’ve mastered</h2></div><span><i className="legend-correct" /> Correct <i className="legend-wrong" /> Needs review</span></div>

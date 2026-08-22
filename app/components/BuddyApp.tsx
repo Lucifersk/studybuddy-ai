@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
+import type { SaveStudySetInput, StudySourceInput } from "../services/studyPersistence";
+import { saveQuizAttemptRequest, saveStudySetRequest } from "../services/studyPersistenceClient";
 import type { ExtractedPdf, Flashcard, GenerationResult, MaterialSource, PageRange, PdfProcessingProgress, PdfStudyMode, QuizQuestion, StudyMode } from "../types";
 import { generateStudyMaterial } from "../utils/aiClient";
 import { mergeFlashcardGroups, mergeQuizGroups } from "../utils/deduplicateQuestions";
@@ -14,10 +16,12 @@ import { InputScreen } from "./InputScreen";
 import { LoadingScreen } from "./LoadingScreen";
 import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
+import { SaveStudySetPanel, type SaveState } from "./SaveStudySetPanel";
 
 type Screen = "input" | "loading" | "flashcards" | "quiz" | "results";
 type GenerationCache = { key: string; results: GenerationResult[] };
 type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string };
+type AttemptPersistence = { state: "idle" | "saving" | "saved" | "error"; message: string };
 
 type StudySessionSnapshot = {
   version: 1;
@@ -37,6 +41,19 @@ type StudySessionSnapshot = {
 
 const AUTH_STUDY_SESSION_KEY = "buddy-ai:auth-redirect-study-session";
 const SCREENS = new Set<StudySessionSnapshot["screen"]>(["input", "flashcards", "quiz", "results"]);
+
+function freshKey() {
+  return crypto.randomUUID();
+}
+
+function defaultStudySetTitle(sourceType: MaterialSource, pdf: ExtractedPdf | null, notes: string) {
+  if (sourceType === "pdf" && pdf?.fileName) {
+    return pdf.fileName.replace(/\.pdf$/i, "").trim().slice(0, 120) || "PDF Study Set";
+  }
+  const words = notes.trim().replace(/\s+/g, " ").split(" ").slice(0, 8).join(" ");
+  if (words) return `${words}${notes.trim().replace(/\s+/g, " ").split(" ").length > 8 ? "…" : ""}`.slice(0, 120);
+  return `Study Set — ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date())}`;
+}
 
 function parseStudySession(raw: string): StudySessionSnapshot | null {
   try {
@@ -69,7 +86,17 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [source, setSource] = useState<"ai" | "smart-fallback">("smart-fallback");
+  const [studySetTitle, setStudySetTitle] = useState("");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveMessage, setSaveMessage] = useState("");
+  const [savedStudySetId, setSavedStudySetId] = useState<string | null>(null);
+  const [attemptPersistence, setAttemptPersistence] = useState<AttemptPersistence>({ state: "idle", message: "" });
   const generationCache = useRef<GenerationCache | null>(null);
+  const saveKey = useRef("");
+  const attemptKey = useRef("");
+  const savedStudySetIdRef = useRef<string | null>(null);
+  const savePromise = useRef<Promise<string> | null>(null);
+  const quizSubmissionStarted = useRef(false);
 
   useEffect(() => {
     const raw = window.sessionStorage.getItem(AUTH_STUDY_SESSION_KEY);
@@ -91,6 +118,9 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       setAnswers(saved.answers);
       setAttempt(saved.attempt);
       setSource(saved.source);
+      setStudySetTitle(defaultStudySetTitle(saved.sourceType, saved.pdfData, saved.notes));
+      saveKey.current = freshKey();
+      attemptKey.current = freshKey();
     }, 0);
     return () => window.clearTimeout(restoreTimer);
   }, []);
@@ -127,7 +157,18 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   }
 
   function finishGeneration(nextMode: StudyMode, items: Flashcard[] | QuizQuestion[], generationSource: "ai" | "smart-fallback") {
+    const title = defaultStudySetTitle(sourceType, pdfData, notes);
     setSource(generationSource);
+    setStudySetTitle(title);
+    setSaveState("idle");
+    setSaveMessage("");
+    setSavedStudySetId(null);
+    savedStudySetIdRef.current = null;
+    savePromise.current = null;
+    saveKey.current = freshKey();
+    attemptKey.current = freshKey();
+    quizSubmissionStarted.current = false;
+    setAttemptPersistence({ state: "idle", message: "" });
     if (nextMode === "flashcards") {
       setFlashcards(items as Flashcard[]);
       setScreen("flashcards");
@@ -236,8 +277,118 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     setFlashcards([]);
     setQuiz([]);
     setAttempt(0);
+    setStudySetTitle("");
+    setSaveState("idle");
+    setSaveMessage("");
+    setSavedStudySetId(null);
+    savedStudySetIdRef.current = null;
+    savePromise.current = null;
+    saveKey.current = "";
+    attemptKey.current = "";
+    quizSubmissionStarted.current = false;
+    setAttemptPersistence({ state: "idle", message: "" });
     generationCache.current = null;
   }
+
+  function studySourceInput(): StudySourceInput {
+    if (sourceType === "manual" || !pdfData) {
+      const wordCount = countWords(notes);
+      return {
+        title: studySetTitle.trim(),
+        sourceType: "manual",
+        sourceText: notes,
+        sourceFileName: null,
+        sourcePageCount: null,
+        sourceWordCount: wordCount,
+        pdfStudyMode: null,
+        selectedPageStart: null,
+        selectedPageEnd: null,
+        studiedWordCount: wordCount,
+      };
+    }
+
+    const editedSmallPdf = pdfData.totalWordCount <= MANUAL_WORD_LIMIT && countWords(notes) > MANUAL_WORD_LIMIT;
+    const pageBasedGeneration = pdfData.totalWordCount > MANUAL_WORD_LIMIT && !editedSmallPdf;
+    const studiedText = pageBasedGeneration
+      ? getSelectedPdfPages(pdfData, pdfStudyMode, pageRange).map((page) => page.text).join("\n\n")
+      : notes;
+    return {
+      title: studySetTitle.trim(),
+      sourceType: "pdf",
+      sourceText: studiedText,
+      sourceFileName: pdfData.fileName,
+      sourcePageCount: pdfData.pageCount,
+      sourceWordCount: pdfData.totalWordCount,
+      pdfStudyMode,
+      selectedPageStart: pdfStudyMode === "selected" ? pageRange.start : null,
+      selectedPageEnd: pdfStudyMode === "selected" ? pageRange.end : null,
+      studiedWordCount: countWords(studiedText),
+    };
+  }
+
+  function savePayload(contentType: StudyMode): SaveStudySetInput {
+    if (!saveKey.current) saveKey.current = freshKey();
+    return {
+      ...studySourceInput(),
+      clientSaveKey: saveKey.current,
+      studySetId: savedStudySetIdRef.current,
+      contentType,
+      flashcards: contentType === "flashcards" ? flashcards : [],
+      quiz: contentType === "quiz" ? quiz : [],
+    };
+  }
+
+  function ensureStudySetSaved(contentType: StudyMode): Promise<string> {
+    if (savedStudySetIdRef.current) return Promise.resolve(savedStudySetIdRef.current);
+    if (savePromise.current) return savePromise.current;
+
+    setSaveState("saving");
+    setSaveMessage("Saving your study material securely…");
+    const request = saveStudySetRequest(savePayload(contentType))
+      .then((saved) => {
+        savedStudySetIdRef.current = saved.studySetId;
+        setSavedStudySetId(saved.studySetId);
+        setSaveState("saved");
+        setSaveMessage("Study set saved.");
+        return saved.studySetId;
+      })
+      .catch((caught) => {
+        setSaveState("error");
+        setSaveMessage(caught instanceof Error ? caught.message : "We couldn't save this study set. Try again.");
+        throw caught;
+      })
+      .finally(() => { savePromise.current = null; });
+    savePromise.current = request;
+    return request;
+  }
+
+  function handleQuizComplete(nextAnswers: number[]) {
+    if (quizSubmissionStarted.current) return;
+    quizSubmissionStarted.current = true;
+    setAnswers(nextAnswers);
+    setScreen("results");
+    if (!user) return;
+
+    if (!attemptKey.current) attemptKey.current = freshKey();
+    setAttemptPersistence({ state: "saving", message: "Saving your quiz attempt…" });
+    void ensureStudySetSaved("quiz")
+      .then((studySetId) => saveQuizAttemptRequest({ studySetId, clientAttemptKey: attemptKey.current, answers: nextAnswers }))
+      .then(() => setAttemptPersistence({ state: "saved", message: "Quiz attempt saved." }))
+      .catch(() => setAttemptPersistence({ state: "error", message: "Your score is available, but we couldn't save this attempt." }));
+  }
+
+  const currentSavePanel = (contentType: StudyMode) => (
+    <SaveStudySetPanel
+      isAuthenticated={Boolean(user)}
+      signInPath={signInPath}
+      title={studySetTitle}
+      onTitleChange={(title) => { setStudySetTitle(title); if (saveState === "error") { setSaveState("idle"); setSaveMessage(""); } }}
+      onSave={() => { void ensureStudySetSaved(contentType).catch(() => undefined); }}
+      onAuthNavigate={preserveStudySession}
+      state={saveState}
+      message={saveMessage}
+    />
+  );
 
   return (
     <main className="app-shell">
@@ -267,12 +418,12 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
         />
       )}
       {screen === "loading" && <LoadingScreen mode={mode} progress={processingProgress} />}
-      {screen === "flashcards" && <FlashcardScreen cards={flashcards} onStartOver={resetSession} />}
-      {screen === "quiz" && <QuizScreen key={attempt} questions={quiz} onComplete={(nextAnswers) => { setAnswers(nextAnswers); setScreen("results"); }} onStartOver={resetSession} />}
-      {screen === "results" && <ResultsScreen questions={quiz} answers={answers} onRetry={() => { setAttempt((value) => value + 1); setScreen("quiz"); }} onNewNotes={resetSession} />}
+      {screen === "flashcards" && <FlashcardScreen cards={flashcards} onStartOver={resetSession} savePanel={currentSavePanel("flashcards")} />}
+      {screen === "quiz" && <QuizScreen key={attempt} questions={quiz} onComplete={handleQuizComplete} onStartOver={resetSession} savePanel={currentSavePanel("quiz")} />}
+      {screen === "results" && <ResultsScreen questions={quiz} answers={answers} onRetry={() => { setAttempt((value) => value + 1); attemptKey.current = freshKey(); quizSubmissionStarted.current = false; setAttemptPersistence({ state: "idle", message: "" }); setScreen("quiz"); }} onNewNotes={resetSession} persistenceMessage={attemptPersistence.message} persistenceWarning={attemptPersistence.state === "error"} />}
 
       {screen !== "input" && screen !== "loading" && (
-        <p className="generation-source">{source === "ai" ? "✦ Generated with AI" : "✦ Smart study mode"} · Nothing is saved</p>
+        <p className="generation-source">{source === "ai" ? "✦ Generated with AI" : "✦ Smart study mode"} · {user ? (savedStudySetId ? "Saved securely" : "Not saved yet") : "Session only"}</p>
       )}
     </main>
   );

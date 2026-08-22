@@ -1,4 +1,4 @@
-# vinext-starter
+# Buddy AI
 
 A clean full-stack starter running on
 [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
@@ -23,8 +23,8 @@ This starter does not use `wrangler.jsonc`.
 - edit site code under `app/`
 - `.openai/hosting.json` declares optional Sites D1 and R2 bindings
 - `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
+- `db/schema.ts` defines the user-owned study persistence model
+- `drizzle/` contains the D1 migrations applied by Sites at deployment
 - `drizzle.config.ts` supports local migration generation when needed
 
 ## Workspace Auth Headers
@@ -93,6 +93,19 @@ actions tied to the current ChatGPT user. Leave public content anonymous.
 - `npm run build`: verify the vinext build output
 - `npm test`: build the starter and verify its rendered loading skeleton
 - `npm run db:generate`: generate Drizzle migrations after schema changes
+
+## Study persistence
+
+Authenticated study data is stored in the Sites-managed Cloudflare D1 binding
+named `DB`. Guest sessions never write to D1. Every protected API route derives
+the stable owner ID from the server-injected SIWC headers; no client-provided
+user ID is accepted.
+
+After changing `db/schema.ts`, run `npm run db:generate`, inspect the generated
+SQL under `drizzle/`, and include it with the deployment. Sites applies those
+migrations to the managed D1 database. The original PDF binary is not stored;
+Buddy AI persists the extracted text actually studied plus filename, page, mode,
+range, and word-count metadata.
 
 ## Learn More
 
