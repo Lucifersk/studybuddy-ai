@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Flashcard } from "../types";
 
-type Props = { cards: Flashcard[]; onStartOver: () => void; savePanel?: ReactNode; };
+type Props = { cards: Flashcard[]; onStartOver: () => void; savePanel?: ReactNode; startOverLabel?: string; };
 
-export function FlashcardScreen({ cards, onStartOver, savePanel }: Props) {
+export function FlashcardScreen({ cards, onStartOver, savePanel, startOverLabel = "Start over" }: Props) {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [known, setKnown] = useState<Set<number>>(new Set());
@@ -41,7 +41,7 @@ export function FlashcardScreen({ cards, onStartOver, savePanel }: Props) {
     <section className="study-screen">
       <header className="study-header">
         <div><span className="step-label">Flashcard review</span><h1>Master the key ideas</h1></div>
-        <button className="text-button" onClick={onStartOver}>↙ Start over</button>
+        <button className="text-button" onClick={onStartOver}>↙ {startOverLabel}</button>
       </header>
       {savePanel}
       <div className="progress-meta"><span>Card {index + 1} of {cards.length}</span><span>{known.size} known · {unknown.size} to review</span></div>

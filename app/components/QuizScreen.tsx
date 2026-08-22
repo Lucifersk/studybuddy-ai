@@ -8,9 +8,10 @@ type Props = {
   onComplete: (answers: number[]) => void;
   onStartOver: () => void;
   savePanel?: ReactNode;
+  startOverLabel?: string;
 };
 
-export function QuizScreen({ questions, onComplete, onStartOver, savePanel }: Props) {
+export function QuizScreen({ questions, onComplete, onStartOver, savePanel, startOverLabel = "Start over" }: Props) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<number[]>(Array(questions.length).fill(-1));
   const selected = answers[index];
@@ -25,7 +26,7 @@ export function QuizScreen({ questions, onComplete, onStartOver, savePanel }: Pr
     <section className="study-screen quiz-screen">
       <header className="study-header">
         <div><span className="step-label">Knowledge check</span><h1>Put your learning to the test</h1></div>
-        <button className="text-button" onClick={onStartOver}>↙ Start over</button>
+        <button className="text-button" onClick={onStartOver}>↙ {startOverLabel}</button>
       </header>
       {savePanel}
       <div className="progress-meta"><span>Question {index + 1} of {questions.length}</span><span>{Math.round(((index + 1) / questions.length) * 100)}% complete</span></div>

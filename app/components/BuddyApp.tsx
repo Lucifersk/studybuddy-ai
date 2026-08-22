@@ -10,7 +10,7 @@ import { mergeFlashcardGroups, mergeQuizGroups } from "../utils/deduplicateQuest
 import { chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
 import { PdfChunkProcessingError, processPdfChunksSequentially } from "../utils/processPdfChunks";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
-import { AuthNav } from "./AuthNav";
+import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
 import { InputScreen } from "./InputScreen";
 import { LoadingScreen } from "./LoadingScreen";
@@ -99,6 +99,13 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const quizSubmissionStarted = useRef(false);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("new") === "1") {
+      window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);
+      url.searchParams.delete("new");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      return;
+    }
     const raw = window.sessionStorage.getItem(AUTH_STUDY_SESSION_KEY);
     window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);
     if (!raw) return;
@@ -392,12 +399,14 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
 
   return (
     <main className="app-shell">
-      <nav className="topbar" aria-label="Primary navigation">
-        <button className="brand" onClick={resetSession} aria-label="Buddy AI home">
-          <span className="brand-mark" aria-hidden="true">B</span><span>Buddy <em>AI</em></span>
-        </button>
-        <AuthNav user={user} signInPath={signInPath} signOutPath={signOutPath} onAuthNavigate={preserveStudySession} />
-      </nav>
+      <AppHeader
+        user={user}
+        signInPath={signInPath}
+        signOutPath={signOutPath}
+        onBrandClick={resetSession}
+        onNewStudy={resetSession}
+        onNavigate={preserveStudySession}
+      />
 
       {screen === "input" && (
         <InputScreen

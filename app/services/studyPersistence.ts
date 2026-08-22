@@ -1,4 +1,5 @@
 import type { Flashcard, MaterialSource, PdfStudyMode, QuizQuestion } from "../types";
+import type { DashboardData, SavedQuizAttempt } from "./dashboardTypes";
 
 export type D1PreparedStatementLike = {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -72,6 +73,23 @@ type AttemptRow = {
   total_questions: number;
   percentage: number;
   completed_at: number;
+};
+
+type DashboardStudySetRow = {
+  id: string;
+  title: string;
+  source_type: MaterialSource;
+  source_file_name: string | null;
+  flashcard_count: number;
+  quiz_question_count: number;
+  latest_score: number | null;
+  created_at: number;
+  updated_at: number;
+  last_studied_at: number;
+};
+
+type DashboardAttemptRow = AttemptRow & {
+  study_set_title: string;
 };
 
 export class StudyPersistenceError extends Error {
@@ -308,11 +326,10 @@ function parseOptions(raw: string): string[] {
 export async function getStudySet(db: D1DatabaseLike, userId: string, id: string) {
   if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
   const studySet = await ownedStudySet(db, userId, id);
-  const [cardsResult, quizResult, attemptsResult, answersResult] = await Promise.all([
+  const [cardsResult, quizResult, latestAttempt] = await Promise.all([
     db.prepare("SELECT id, question, answer, position, created_at FROM flashcards WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<Record<string, unknown>>(),
     db.prepare("SELECT id, question, options_json, correct_index, position, created_at FROM quiz_questions WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<QuizRow>(),
-    db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE study_set_id = ? AND user_id = ? ORDER BY completed_at DESC").bind(id, userId).all<AttemptRow>(),
-    db.prepare("SELECT qa.id, qa.attempt_id, qa.question_id, qa.selected_index, qa.was_correct FROM quiz_answers qa INNER JOIN quiz_attempts a ON a.id = qa.attempt_id WHERE a.study_set_id = ? AND a.user_id = ? ORDER BY a.completed_at DESC, qa.rowid ASC").bind(id, userId).all<Record<string, unknown>>(),
+    db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE study_set_id = ? AND user_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1").bind(id, userId).first<AttemptRow>(),
   ]);
   return {
     studySet: {
@@ -338,14 +355,139 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       correctIndex: integerValue(question.correct_index, "Saved correct answer", 0, 3),
       position: question.position,
     })),
-    attempts: attemptsResult.results.map((attempt) => ({
+    latestAttempt: latestAttempt ? {
+      id: latestAttempt.id,
+      studySetId: id,
+      studySetTitle: studySet.title,
+      score: latestAttempt.score,
+      totalQuestions: latestAttempt.total_questions,
+      percentage: latestAttempt.percentage,
+      completedAt: new Date(latestAttempt.completed_at).toISOString(),
+    } : null,
+  };
+}
+
+export async function getDashboardSummary(db: D1DatabaseLike, userId: string, studySetLimit = 6, attemptLimit = 5): Promise<DashboardData> {
+  const safeStudySetLimit = integerValue(studySetLimit, "Study set limit", 1, 12);
+  const safeAttemptLimit = integerValue(attemptLimit, "Attempt limit", 1, 10);
+  const [sets, attempts, progress] = await Promise.all([
+    db.prepare(`
+      SELECT
+        s.id,
+        s.title,
+        s.source_type,
+        s.source_file_name,
+        s.created_at,
+        s.updated_at,
+        (SELECT COUNT(*) FROM flashcards f WHERE f.study_set_id = s.id) AS flashcard_count,
+        (SELECT COUNT(*) FROM quiz_questions q WHERE q.study_set_id = s.id) AS quiz_question_count,
+        latest.percentage AS latest_score,
+        COALESCE(latest.completed_at, s.updated_at) AS last_studied_at
+      FROM study_sets s
+      LEFT JOIN quiz_attempts latest ON latest.id = (
+        SELECT a.id FROM quiz_attempts a
+        WHERE a.study_set_id = s.id AND a.user_id = s.user_id
+        ORDER BY a.completed_at DESC, a.id DESC
+        LIMIT 1
+      )
+      WHERE s.user_id = ?
+      ORDER BY s.updated_at DESC, s.id DESC
+      LIMIT ?
+    `).bind(userId, safeStudySetLimit).all<DashboardStudySetRow>(),
+    db.prepare(`
+      SELECT
+        a.id,
+        a.study_set_id,
+        s.title AS study_set_title,
+        a.score,
+        a.total_questions,
+        a.percentage,
+        a.completed_at
+      FROM quiz_attempts a
+      INNER JOIN study_sets s ON s.id = a.study_set_id
+      WHERE a.user_id = ? AND s.user_id = ?
+      ORDER BY a.completed_at DESC, a.id DESC
+      LIMIT ?
+    `).bind(userId, userId, safeAttemptLimit).all<DashboardAttemptRow>(),
+    db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM study_sets s WHERE s.user_id = ?) AS total_study_sets,
+        (SELECT COUNT(*) FROM quiz_attempts a WHERE a.user_id = ?) AS total_attempts,
+        (SELECT ROUND(AVG(a.percentage)) FROM quiz_attempts a WHERE a.user_id = ?) AS average_score
+    `).bind(userId, userId, userId).first<{ total_study_sets: number; total_attempts: number; average_score: number | null }>(),
+  ]);
+
+  return {
+    studySets: sets.results.map((set) => ({
+      id: set.id,
+      title: set.title,
+      sourceType: set.source_type,
+      sourceFileName: set.source_file_name,
+      flashcardCount: Number(set.flashcard_count),
+      quizQuestionCount: Number(set.quiz_question_count),
+      latestScore: set.latest_score === null ? null : Number(set.latest_score),
+      createdAt: new Date(set.created_at).toISOString(),
+      updatedAt: new Date(set.updated_at).toISOString(),
+      lastStudiedAt: new Date(set.last_studied_at).toISOString(),
+    })),
+    recentAttempts: attempts.results.map((attempt) => ({
       id: attempt.id,
+      studySetId: attempt.study_set_id,
+      studySetTitle: attempt.study_set_title,
       score: attempt.score,
       totalQuestions: attempt.total_questions,
       percentage: attempt.percentage,
       completedAt: new Date(attempt.completed_at).toISOString(),
     })),
-    answers: answersResult.results,
+    progress: {
+      totalStudySets: Number(progress?.total_study_sets ?? 0),
+      totalAttempts: Number(progress?.total_attempts ?? 0),
+      averageScore: progress?.average_score === null || progress?.average_score === undefined ? null : Number(progress.average_score),
+    },
+  };
+}
+
+export async function getQuizAttemptDetails(db: D1DatabaseLike, userId: string, id: string): Promise<SavedQuizAttempt> {
+  if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Quiz attempt not found.", 404);
+  const attempt = await db.prepare(`
+    SELECT a.id, a.study_set_id, s.title AS study_set_title, a.score, a.total_questions, a.percentage, a.completed_at
+    FROM quiz_attempts a
+    INNER JOIN study_sets s ON s.id = a.study_set_id
+    WHERE a.id = ? AND a.user_id = ? AND s.user_id = ?
+    LIMIT 1
+  `).bind(id, userId, userId).first<DashboardAttemptRow>();
+  if (!attempt) throw new StudyPersistenceError("Quiz attempt not found.", 404);
+
+  const [questions, answers] = await Promise.all([
+    db.prepare("SELECT id, question, options_json, correct_index, position FROM quiz_questions WHERE study_set_id = ? ORDER BY position ASC").bind(attempt.study_set_id).all<QuizRow>(),
+    db.prepare("SELECT qa.question_id, qa.selected_index FROM quiz_answers qa INNER JOIN quiz_attempts a ON a.id = qa.attempt_id WHERE qa.attempt_id = ? AND a.user_id = ?").bind(id, userId).all<{ question_id: string; selected_index: number }>(),
+  ]);
+  const selectedByQuestion = new Map(answers.results.map((answer) => [answer.question_id, answer.selected_index]));
+  const savedQuestions = questions.results.map((question) => ({
+    id: question.id,
+    question: question.question,
+    options: parseOptions(question.options_json),
+    correctIndex: integerValue(question.correct_index, "Saved correct answer", 0, 3),
+    position: question.position,
+  }));
+  const savedAnswers = savedQuestions.map((question) => selectedByQuestion.get(question.id) ?? -1);
+  const computedScore = savedQuestions.reduce((score, question, index) => score + (question.correctIndex === savedAnswers[index] ? 1 : 0), 0);
+  if (savedQuestions.length !== attempt.total_questions || computedScore !== attempt.score) {
+    throw new StudyPersistenceError("Saved quiz attempt data is incomplete.", 500);
+  }
+
+  return {
+    attempt: {
+      id: attempt.id,
+      studySetId: attempt.study_set_id,
+      studySetTitle: attempt.study_set_title,
+      score: attempt.score,
+      totalQuestions: attempt.total_questions,
+      percentage: attempt.percentage,
+      completedAt: new Date(attempt.completed_at).toISOString(),
+    },
+    questions: savedQuestions,
+    answers: savedAnswers,
   };
 }
 

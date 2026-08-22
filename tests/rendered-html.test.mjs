@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-async function render(identity) {
+async function render(identity, path = "/") {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
   const { default: worker } = await import(workerUrl.href);
 
   return worker.fetch(
-    new Request("http://localhost/", {
+    new Request(`http://localhost${path}`, {
       headers: {
         accept: "text/html",
         ...(identity ? {
@@ -49,6 +49,25 @@ test("server-renders the authenticated account state without a client-side auth 
     assert.match(html, />Log out</i);
     assert.match(html, /\/signout-with-chatgpt\?return_to=%2F/i);
   }
+});
+
+test("protects dashboard routes and server-renders authenticated navigation without private dashboard data", async () => {
+  const guest = await render(undefined, "/dashboard");
+  assert.ok([302, 303, 307, 308].includes(guest.status));
+  assert.match(guest.headers.get("location") ?? "", /^\/signin-with-chatgpt\?return_to=%2Fdashboard/);
+
+  const identity = { userId: "dashboard_user_123", email: "student@example.com" };
+  const dashboard = await render(identity, "/dashboard");
+  assert.equal(dashboard.status, 200);
+  const dashboardHtml = await dashboard.text();
+  assert.match(dashboardHtml, /Welcome back,[\s\S]*student/i);
+  assert.match(dashboardHtml, /aria-label="Loading dashboard"/i);
+  assert.match(dashboardHtml, /aria-current="page"[^>]*>Dashboard/i);
+  assert.doesNotMatch(dashboardHtml, /sourceText|source_text/i);
+
+  const detail = await render(identity, "/study/study_set_example_123");
+  assert.equal(detail.status, 200);
+  assert.match(await detail.text(), /Loading your saved study set/i);
 });
 
 test("keeps Phase 2A large-PDF behavior wired into the app", async () => {
@@ -104,4 +123,24 @@ test("keeps persistence behind authenticated server routes and a dedicated data 
   assert.match(schema, /studySets/);
   assert.match(schema, /quizAttempts/);
   assert.equal(JSON.parse(hosting).d1, "DB");
+});
+
+test("wires Phase 2D dashboard and saved-study paths without regenerating saved content", async () => {
+  const [dashboardRoute, attemptDetailRoute, dashboardPage, studyPage, dashboardApp, savedApp] = await Promise.all([
+    readFile(new URL("../app/api/dashboard/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/quiz-attempts/[id]/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/dashboard/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/study/[id]/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/DashboardApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/SavedStudySetApp.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(dashboardRoute, /getDashboardSummary/);
+  assert.match(attemptDetailRoute, /getQuizAttemptDetails/);
+  assert.match(dashboardPage, /requireChatGPTUser\("\/dashboard"\)/);
+  assert.match(studyPage, /requireChatGPTUser\(returnTo\)/);
+  assert.match(dashboardApp, /Recent Study Sets/);
+  assert.match(dashboardApp, /Recent Quiz Activity/);
+  assert.match(savedApp, /loadStudySetRequest/);
+  assert.match(savedApp, /saveQuizAttemptRequest/);
+  assert.doesNotMatch(savedApp, /generateStudyMaterial|aiClient|\/api\/generate/);
 });
