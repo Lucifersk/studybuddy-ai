@@ -67,7 +67,13 @@ function parseStudySession(raw: string): StudySessionSnapshot | null {
     if (!value.pageRange || !Number.isInteger(value.pageRange.start) || !Number.isInteger(value.pageRange.end)) return null;
     if (value.mode !== "flashcards" && value.mode !== "quiz") return null;
     if (value.source !== "ai" && value.source !== "smart-fallback") return null;
-    return { ...value, generationSettings: parseStoredGenerationSettings(value.generationSettings) || createDefaultGenerationSettings() } as StudySessionSnapshot;
+    const pdfData = value.pdfData ? {
+      ...value.pdfData,
+      extractionMethod: value.pdfData.extractionMethod || "digital",
+      ocrPageCount: value.pdfData.ocrPageCount || 0,
+      pages: value.pdfData.pages.map((page) => ({ ...page, extractionMethod: page.extractionMethod || "digital" })),
+    } : null;
+    return { ...value, pdfData, generationSettings: parseStoredGenerationSettings(value.generationSettings) || createDefaultGenerationSettings() } as StudySessionSnapshot;
   } catch {
     return null;
   }
@@ -75,6 +81,7 @@ function parseStudySession(raw: string): StudySessionSnapshot | null {
 
 export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const [screen, setScreen] = useState<Screen>("input");
+  const [inputKey, setInputKey] = useState(0);
   const [notes, setNotes] = useState("");
   const [sourceType, setSourceType] = useState<MaterialSource>("manual");
   const [pdfData, setPdfData] = useState<ExtractedPdf | null>(null);
@@ -197,7 +204,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
 
     const editedSmallPdf = pdfData.totalWordCount <= MANUAL_WORD_LIMIT && countWords(notes) > MANUAL_WORD_LIMIT;
     const pages = editedSmallPdf
-      ? [{ pageNumber: 1, text: notes, wordCount: countWords(notes) }]
+      ? [{ pageNumber: 1, text: notes, wordCount: countWords(notes), extractionMethod: pdfData.extractionMethod === "ocr" ? "ocr" as const : "digital" as const }]
       : getSelectedPdfPages(pdfData, pdfStudyMode, pageRange);
     const chunks = chunkPdfPages(pages);
     if (!chunks.length) throw new Error("The selected pages do not contain enough readable text.");
@@ -272,11 +279,13 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     }
   }
 
-  function handlePdfExtracted(pdf: ExtractedPdf) {
+  function handlePdfExtracted(pdf: ExtractedPdf, preserveSelection = false) {
     setSourceType("pdf");
     setPdfData(pdf);
-    setPdfStudyMode("complete");
-    setPageRange({ start: 1, end: pdf.pageCount });
+    if (!preserveSelection) {
+      setPdfStudyMode("complete");
+      setPageRange({ start: 1, end: pdf.pageCount });
+    }
     if (pdf.totalWordCount <= MANUAL_WORD_LIMIT) {
       setGenerationSettings((current) => ({ ...current, flashcardCount: Math.min(current.flashcardCount, 20), quizQuestionCount: Math.min(current.quizQuestionCount, 20) }));
     }
@@ -294,6 +303,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   }
 
   function resetSession() {
+    setInputKey((value) => value + 1);
     setScreen("input");
     setNotes("");
     setSourceType("manual");
@@ -329,6 +339,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
         sourceFileName: null,
         sourcePageCount: null,
         sourceWordCount: wordCount,
+        extractionMethod: null,
         pdfStudyMode: null,
         selectedPageStart: null,
         selectedPageEnd: null,
@@ -348,6 +359,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       sourceFileName: pdfData.fileName,
       sourcePageCount: pdfData.pageCount,
       sourceWordCount: pdfData.totalWordCount,
+      extractionMethod: pdfData.extractionMethod,
       pdfStudyMode,
       selectedPageStart: pdfStudyMode === "selected" ? pageRange.start : null,
       selectedPageEnd: pdfStudyMode === "selected" ? pageRange.end : null,
@@ -433,6 +445,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
 
       {screen === "input" && (
         <InputScreen
+          key={inputKey}
           notes={notes}
           setNotes={setNotes}
           sourceType={sourceType}

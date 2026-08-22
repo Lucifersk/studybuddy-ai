@@ -1,9 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
-import type { ExtractedPdf, GenerationSettings, MaterialSource, PageRange, PdfStudyMode, StudyMode } from "../types";
+import { useEffect, useRef, useState } from "react";
+import type { ExtractedPdf, GenerationSettings, MaterialSource, OcrProgress, PageRange, PdfStudyMode, StudyMode } from "../types";
 import { generationSettingsError } from "../utils/generationSettings";
 import { extractTextFromPdf } from "../utils/pdfExtractor";
+import { MAX_OCR_PAGES, OcrCancelledError, countPagesNeedingOcr, ocrPdfPages } from "../utils/pdfOcr";
+import { assessPdfText } from "../utils/pdfTextQuality";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
 import { GenerationControls } from "./GenerationControls";
 
@@ -17,7 +19,7 @@ type Props = {
   pageRange: PageRange;
   setPageRange: (range: PageRange) => void;
   onPdfCleared: () => void;
-  onPdfExtracted: (pdf: ExtractedPdf) => void;
+  onPdfExtracted: (pdf: ExtractedPdf, preserveSelection?: boolean) => void;
   onGenerate: (mode: StudyMode) => void;
   generationSettings: GenerationSettings;
   setGenerationSettings: (settings: GenerationSettings) => void;
@@ -45,7 +47,12 @@ export function InputScreen({
   onError,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
-  const [pdfState, setPdfState] = useState<"idle" | "reading">("idle");
+  const [pdfState, setPdfState] = useState<"idle" | "reading" | "ocr">("idle");
+  const [pendingOcr, setPendingOcr] = useState<{ file: File; candidate: ExtractedPdf; scannedOnly: boolean } | null>(null);
+  const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
+  const [ocrMessage, setOcrMessage] = useState("");
+  const [ocrWarning, setOcrWarning] = useState("");
+  const ocrController = useRef<AbortController | null>(null);
   const wordCount = countWords(notes);
   const isLargePdf = sourceType === "pdf" && Boolean(pdfData && pdfData.totalWordCount > MANUAL_WORD_LIMIT);
   const rangeInvalid = Boolean(pdfData && pdfStudyMode === "selected" && (
@@ -53,7 +60,13 @@ export function InputScreen({
   ));
   const materialReady = isLargePdf ? Boolean(pdfData && pdfData.totalWordCount >= 5) : wordCount >= 5;
   const settingsInvalid = Boolean(generationSettingsError(generationSettings));
-  const invalid = !materialReady || pdfState === "reading" || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT);
+  const invalid = !materialReady || pdfState !== "idle" || Boolean(pendingOcr) || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT);
+  const ocrTargetCount = pendingOcr && !rangeInvalid ? countPagesNeedingOcr(pendingOcr.candidate, pdfStudyMode, pageRange) : 0;
+  const ocrOverLimit = Boolean(pendingOcr && pdfStudyMode !== "first-2000" && ocrTargetCount > MAX_OCR_PAGES);
+
+  useEffect(() => () => {
+    ocrController.current?.abort();
+  }, []);
 
   async function readPdf(file?: File) {
     if (!file) return;
@@ -64,11 +77,19 @@ export function InputScreen({
     }
     setNotes("");
     onPdfCleared();
+    setPendingOcr(null);
+    setOcrProgress(null);
+    setOcrMessage("");
+    setOcrWarning("");
     setPdfState("reading");
     try {
       const extracted = await extractTextFromPdf(file);
       setNotes(extracted.combinedText);
       onPdfExtracted(extracted);
+      const assessment = assessPdfText(extracted);
+      if (!assessment.usable || assessment.pagesNeedingOcr.length > 0) {
+        setPendingOcr({ file, candidate: extracted, scannedOnly: assessment.meaningfulPageCount === 0 });
+      }
     } catch (caught) {
       const message = caught instanceof Error && /^(This PDF|This looks)/.test(caught.message)
         ? caught.message
@@ -77,6 +98,43 @@ export function InputScreen({
     } finally {
       setPdfState("idle");
     }
+  }
+
+  async function scanPdf() {
+    if (!pendingOcr || rangeInvalid || ocrOverLimit) return;
+    clearError();
+    setOcrMessage("");
+    setOcrProgress({ stage: "preparing", current: 0, total: ocrTargetCount, pageNumber: null });
+    setPdfState("ocr");
+    const controller = new AbortController();
+    ocrController.current = controller;
+    try {
+      const extracted = await ocrPdfPages(pendingOcr.file, pendingOcr.candidate, pdfStudyMode, pageRange, controller.signal, setOcrProgress);
+      setNotes(extracted.combinedText);
+      onPdfExtracted(extracted, true);
+      setPendingOcr(null);
+      const quality = extracted.ocrAverageConfidence;
+      setOcrWarning(quality !== undefined && quality < 70
+        ? "Some scanned text was difficult to read. Review and edit it before generating."
+        : "Scanned text may not be perfect. Review and edit it before generating.");
+      setOcrMessage(pdfStudyMode === "first-2000" && extracted.totalWordCount >= 2000 ? "Using the first 2,000 extracted words." : "Scan complete. Your extracted text is ready to review.");
+    } catch (caught) {
+      if (caught instanceof OcrCancelledError) {
+        setOcrMessage("Scanning cancelled. Your PDF is still ready if you want to try again.");
+      } else {
+        setOcrMessage(caught instanceof Error ? caught.message : "We couldn't scan this PDF. Try again or paste the text manually.");
+      }
+    } finally {
+      if (ocrController.current === controller) ocrController.current = null;
+      setOcrProgress(null);
+      setPdfState("idle");
+    }
+  }
+
+  function useReadableTextOnly() {
+    setPendingOcr(null);
+    setOcrMessage("Using only the readable digital-text pages. Scanned pages were not included.");
+    setOcrWarning("Some pages were skipped. Review the extracted text before generating.");
   }
 
   return (
@@ -108,6 +166,8 @@ export function InputScreen({
         </div>
         {sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT && <p className="inline-error" role="alert">Your notes are over the 2,000-word limit. Shorten them to continue.</p>}
         {error && <p className="inline-error" role="alert"><span>!</span>{error}</p>}
+        {ocrWarning && <p className="ocr-quality-warning" role="status"><span aria-hidden="true">!</span>{ocrWarning}</p>}
+        {ocrMessage && !pendingOcr && <p className="ocr-success" role="status">{ocrMessage}</p>}
 
         <div className="divider"><span>OR</span></div>
         <input
@@ -120,16 +180,17 @@ export function InputScreen({
         <button
           className="upload-box"
           type="button"
+          disabled={pdfState !== "idle"}
           onClick={() => fileInput.current?.click()}
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => { event.preventDefault(); void readPdf(event.dataTransfer.files?.[0]); }}
         >
           <span className="upload-icon" aria-hidden="true">↑</span>
           <span>
-            <b>{pdfState === "reading" ? "Reading your PDF…" : pdfData?.fileName || "Upload a PDF"}</b>
-            <small>{pdfData ? "Text extracted — click to replace" : "PDF only · maximum 15 MB and 100 pages"}</small>
+            <b>{pdfState === "reading" ? "Reading your PDF…" : pdfState === "ocr" ? "Scanning your PDF…" : pdfData?.fileName || "Upload a PDF"}</b>
+            <small>{pendingOcr ? "Scanned pages detected — choose what to scan below" : pdfData ? "Text extracted — click to replace" : "PDF only · maximum 15 MB and 100 pages"}</small>
           </span>
-          <span className="browse-label">{pdfState === "reading" ? "Please wait" : "Browse files"}</span>
+          <span className="browse-label">{pdfState === "idle" ? "Browse files" : "Please wait"}</span>
         </button>
 
         {pdfData && (
@@ -137,10 +198,64 @@ export function InputScreen({
             <div className="pdf-info-heading">
               <span className="pdf-file-icon" aria-hidden="true">PDF</span>
               <span><b>{pdfData.fileName}</b><small>{pdfData.pageCount} pages · approximately {pdfData.totalWordCount.toLocaleString()} words · {(pdfData.fileSize / 1024 / 1024).toFixed(1)} MB</small></span>
-              <span className="pdf-ready">✓ Ready</span>
+              <span className={pendingOcr ? "pdf-ready scan-needed" : "pdf-ready"}>{pendingOcr ? "Scan needed" : "✓ Ready"}</span>
             </div>
 
-            {isLargePdf && (
+            {pendingOcr && (
+              <div className="ocr-panel" aria-labelledby="ocr-heading">
+                <div className="ocr-heading">
+                  <span className="ocr-icon" aria-hidden="true">◎</span>
+                  <div>
+                    <b id="ocr-heading">{pendingOcr.scannedOnly ? "This PDF appears to contain scanned pages" : "Some pages appear to be scanned"}</b>
+                    <p>Buddy AI can read printed text locally on this device using OCR. Your PDF is not uploaded to an OCR service.</p>
+                  </div>
+                </div>
+
+                <fieldset className="ocr-options" disabled={pdfState === "ocr"}>
+                  <legend>Choose what to scan</legend>
+                  <label aria-label="Scan complete PDF" className={pdfStudyMode === "complete" ? "pdf-mode selected" : "pdf-mode"}>
+                    <input type="radio" name="ocr-mode" value="complete" checked={pdfStudyMode === "complete"} onChange={() => { setPdfStudyMode("complete"); setOcrMessage(""); }} />
+                    <span><b>Complete PDF</b><small>Scan every page that needs OCR</small></span>
+                  </label>
+                  <label aria-label="Scan selected pages" className={pdfStudyMode === "selected" ? "pdf-mode selected" : "pdf-mode"}>
+                    <input type="radio" name="ocr-mode" value="selected" checked={pdfStudyMode === "selected"} onChange={() => { setPdfStudyMode("selected"); setOcrMessage(""); }} />
+                    <span><b>Selected pages</b><small>Scan only your chosen range</small></span>
+                  </label>
+                  <label aria-label="Scan first 2,000 words" className={pdfStudyMode === "first-2000" ? "pdf-mode selected" : "pdf-mode"}>
+                    <input type="radio" name="ocr-mode" value="first-2000" checked={pdfStudyMode === "first-2000"} onChange={() => { setPdfStudyMode("first-2000"); setOcrMessage(""); }} />
+                    <span><b>First 2,000 words</b><small>Stop after approximately 2,000 extracted words</small></span>
+                  </label>
+                  {pdfStudyMode === "selected" && (
+                    <div className="page-range ocr-page-range">
+                      <label>From page<input aria-label="OCR from page" type="number" min={1} max={pdfData.pageCount} value={pageRange.start} onChange={(event) => setPageRange({ ...pageRange, start: Number(event.target.value) })} /></label>
+                      <span>to</span>
+                      <label>To page<input aria-label="OCR to page" type="number" min={1} max={pdfData.pageCount} value={pageRange.end} onChange={(event) => setPageRange({ ...pageRange, end: Number(event.target.value) })} /></label>
+                      {rangeInvalid && <p role="alert">Choose pages between 1 and {pdfData.pageCount}.</p>}
+                    </div>
+                  )}
+                </fieldset>
+
+                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Buddy AI can scan up to {MAX_OCR_PAGES} pages at a time. Choose a smaller page range.</p>}
+                {pdfStudyMode === "first-2000" && <p className="ocr-mode-note">OCR will read pages in order and stop when it reaches 2,000 words or the {MAX_OCR_PAGES}-page scan limit.</p>}
+                {ocrMessage && pendingOcr && <p className={/couldn't|limit|cancelled/i.test(ocrMessage) ? "ocr-limit" : "ocr-mode-note"} role="status">{ocrMessage}</p>}
+
+                {pdfState === "ocr" && ocrProgress ? (
+                  <div className="ocr-progress" aria-live="polite">
+                    <span className="ocr-progress-spinner" aria-hidden="true" />
+                    <div><b>{ocrProgress.stage === "preparing" ? "Preparing scanned PDF…" : `Reading page ${ocrProgress.pageNumber} of ${pdfData.pageCount}…`}</b><small>{ocrProgress.stage === "preparing" ? "Starting the local OCR reader" : `Scanned page ${ocrProgress.current} of up to ${ocrProgress.total}`}</small></div>
+                    <button type="button" className="text-button" onClick={() => ocrController.current?.abort()}>Cancel</button>
+                  </div>
+                ) : (
+                  <div className="ocr-actions">
+                    <button type="button" className="primary-button" disabled={rangeInvalid || ocrOverLimit} onClick={() => void scanPdf()}>{ocrMessage ? "Try Again" : "Scan PDF"}</button>
+                    {!pendingOcr.scannedOnly && <button type="button" className="text-button" onClick={useReadableTextOnly}>Use readable text only</button>}
+                    <small>{pdfStudyMode === "first-2000" ? `Up to ${MAX_OCR_PAGES} scanned pages` : `${ocrTargetCount} page${ocrTargetCount === 1 ? "" : "s"} need OCR`}</small>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isLargePdf && !pendingOcr && (
               <fieldset className="pdf-options">
                 <legend>How should we study this PDF?</legend>
                 <label aria-label="Study complete PDF" className={pdfStudyMode === "complete" ? "pdf-mode selected" : "pdf-mode"}>

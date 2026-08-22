@@ -7,7 +7,7 @@ import { countWords, isManualMaterialValid, takeFirstWords } from "../app/utils/
 import type { ExtractedPdf, PdfPage, QuizQuestion } from "../app/types";
 
 const words = (count: number, prefix = "word") => Array.from({ length: count }, (_, index) => `${prefix}${index}`).join(" ");
-const page = (pageNumber: number, wordCount: number): PdfPage => ({ pageNumber, text: words(wordCount, `p${pageNumber}w`), wordCount });
+const page = (pageNumber: number, wordCount: number): PdfPage => ({ pageNumber, text: words(wordCount, `p${pageNumber}w`), wordCount, extractionMethod: "digital" });
 
 test("manual notes keep the 2,000-word boundary", () => {
   assert.equal(isManualMaterialValid(words(500)), true);
@@ -39,6 +39,8 @@ test("complete, selected range, and first-2,000 PDF modes are deterministic", ()
     pages,
     totalWordCount: 2700,
     combinedText: pages.map((item) => item.text).join("\n\n"),
+    extractionMethod: "digital",
+    ocrPageCount: 0,
   };
   assert.deepEqual(getSelectedPdfPages(pdf, "complete", { start: 1, end: 3 }).map((item) => item.pageNumber), [1, 2, 3]);
   assert.deepEqual(getSelectedPdfPages(pdf, "selected", { start: 2, end: 3 }).map((item) => item.pageNumber), [2, 3]);

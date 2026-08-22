@@ -1,6 +1,8 @@
 export type StudyMode = "flashcards" | "quiz";
 export type MaterialSource = "manual" | "pdf";
 export type PdfStudyMode = "complete" | "selected" | "first-2000";
+export type PdfExtractionMethod = "digital" | "ocr" | "hybrid";
+export type PdfPageExtractionMethod = "digital" | "ocr" | "none";
 export type Difficulty = "easy" | "medium" | "hard";
 export type SubjectChoice = "auto" | "biology" | "chemistry" | "physics" | "mathematics" | "computer-science" | "history" | "geography" | "business" | "economics" | "psychology" | "other";
 export type ExamType = "general-revision" | "school-exam" | "university-exam" | "competitive-exam" | "interview-preparation" | "certification-exam";
@@ -31,6 +33,8 @@ export type PdfPage = {
   pageNumber: number;
   text: string;
   wordCount: number;
+  extractionMethod: PdfPageExtractionMethod;
+  ocrConfidence?: number;
 };
 
 export type ExtractedPdf = {
@@ -40,6 +44,16 @@ export type ExtractedPdf = {
   pages: PdfPage[];
   totalWordCount: number;
   combinedText: string;
+  extractionMethod: PdfExtractionMethod;
+  ocrPageCount: number;
+  ocrAverageConfidence?: number;
+};
+
+export type OcrProgress = {
+  stage: "preparing" | "reading";
+  current: number;
+  total: number;
+  pageNumber: number | null;
 };
 
 export type PageRange = {

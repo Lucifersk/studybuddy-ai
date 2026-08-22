@@ -1,4 +1,4 @@
-import type { Flashcard, GenerationSettings, MaterialSource, PdfStudyMode, QuizQuestion } from "../types";
+import type { Flashcard, GenerationSettings, MaterialSource, PdfExtractionMethod, PdfStudyMode, QuizQuestion } from "../types";
 import type { DashboardData, SavedQuizAttempt } from "./dashboardTypes";
 import { createDefaultGenerationSettings, parseStoredGenerationSettings } from "../utils/generationSettings.ts";
 
@@ -21,6 +21,7 @@ export type StudySourceInput = {
   sourceFileName: string | null;
   sourcePageCount: number | null;
   sourceWordCount: number;
+  extractionMethod: PdfExtractionMethod | null;
   pdfStudyMode: PdfStudyMode | null;
   selectedPageStart: number | null;
   selectedPageEnd: number | null;
@@ -51,6 +52,7 @@ type StudySetRow = {
   source_file_name: string | null;
   source_page_count: number | null;
   source_word_count: number;
+  extraction_method: PdfExtractionMethod | null;
   pdf_study_mode: PdfStudyMode | null;
   selected_page_start: number | null;
   selected_page_end: number | null;
@@ -199,6 +201,10 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     ? createDefaultGenerationSettings()
     : parseStoredGenerationSettings(row.generationSettings);
   if (!generationSettings) throw new StudyPersistenceError("Generation settings are invalid.", 400);
+  const extractionMethod = row.extractionMethod;
+  if (extractionMethod !== null && extractionMethod !== undefined && extractionMethod !== "digital" && extractionMethod !== "ocr" && extractionMethod !== "hybrid") {
+    throw new StudyPersistenceError("PDF extraction method is invalid.", 400);
+  }
 
   const parsed: SaveStudySetInput = {
     clientSaveKey: identifier(row.clientSaveKey, "Save key")!,
@@ -209,6 +215,7 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     sourceFileName: nullableString(row.sourceFileName, "Source filename", 255),
     sourcePageCount: nullableInteger(row.sourcePageCount, "Source page count", 1, 100),
     sourceWordCount: integerValue(row.sourceWordCount, "Source word count", 1, 500_000),
+    extractionMethod: extractionMethod ?? null,
     pdfStudyMode: pdfStudyMode ?? null,
     selectedPageStart: nullableInteger(row.selectedPageStart, "Selected page start", 1, 100),
     selectedPageEnd: nullableInteger(row.selectedPageEnd, "Selected page end", 1, 100),
@@ -219,10 +226,10 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     generationSettings,
   };
 
-  if (sourceType === "manual" && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd)) {
+  if (sourceType === "manual" && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd || parsed.extractionMethod)) {
     throw new StudyPersistenceError("Manual notes cannot include PDF metadata.", 400);
   }
-  if (sourceType === "pdf" && (!parsed.sourceFileName || !parsed.sourcePageCount || !parsed.pdfStudyMode)) {
+  if (sourceType === "pdf" && (!parsed.sourceFileName || !parsed.sourcePageCount || !parsed.pdfStudyMode || !parsed.extractionMethod)) {
     throw new StudyPersistenceError("PDF metadata is incomplete.", 400);
   }
   if (parsed.pdfStudyMode === "selected") {
@@ -265,6 +272,7 @@ function sourceValues(input: SaveStudySetInput): unknown[] {
     input.sourceFileName,
     input.sourcePageCount,
     input.sourceWordCount,
+    input.extractionMethod,
     input.pdfStudyMode,
     input.selectedPageStart,
     input.selectedPageEnd,
@@ -302,7 +310,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   const now = Date.now();
   if (studySetId) {
     const statements = [
-      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, extraction_method = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
         .bind(...sourceValues(input), now, studySetId, userId),
       ...contentStatements(db, input, studySetId, now, true),
     ];
@@ -311,7 +319,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   }
 
   studySetId = crypto.randomUUID();
-  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, extraction_method, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
   try {
     await db.batch([insert, ...contentStatements(db, input, studySetId, now, false)]);
@@ -359,6 +367,7 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       sourceFileName: studySet.source_file_name,
       sourcePageCount: studySet.source_page_count,
       sourceWordCount: studySet.source_word_count,
+      extractionMethod: studySet.extraction_method,
       pdfStudyMode: studySet.pdf_study_mode,
       selectedPageStart: studySet.selected_page_start,
       selectedPageEnd: studySet.selected_page_end,

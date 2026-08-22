@@ -28,7 +28,7 @@ export function getSelectedPdfPages(pdf: ExtractedPdf, mode: PdfStudyMode, range
   }
   if (mode === "first-2000") {
     const text = takeFirstWords(pdf.combinedText);
-    return [{ pageNumber: 1, text, wordCount: countWords(text) }];
+    return [{ pageNumber: 1, text, wordCount: countWords(text), extractionMethod: pdf.extractionMethod === "ocr" ? "ocr" : "digital" }];
   }
   return pdf.pages;
 }

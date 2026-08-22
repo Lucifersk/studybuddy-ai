@@ -1,5 +1,6 @@
 import type { ExtractedPdf, PdfPage } from "../types";
-import { countWords } from "./studyMaterial";
+import { countWords } from "./studyMaterial.ts";
+import { cleanupExtractedText, isUsablePageText } from "./pdfTextQuality.ts";
 
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 export const MAX_PDF_PAGES = 100;
@@ -12,27 +13,39 @@ export async function extractTextFromPdf(file: File): Promise<ExtractedPdf> {
   pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
   const data = await file.arrayBuffer();
-  const document = await pdfjs.getDocument({ data }).promise;
-  if (document.numPages > MAX_PDF_PAGES) {
-    throw new Error(`This PDF has ${document.numPages} pages. Buddy AI currently supports up to ${MAX_PDF_PAGES} pages at a time. Please upload a shorter PDF.`);
-  }
-  const pages: PdfPage[] = [];
+  const loadingTask = pdfjs.getDocument({ data });
+  const document = await loadingTask.promise;
+  try {
+    if (document.numPages > MAX_PDF_PAGES) {
+      throw new Error(`This PDF has ${document.numPages} pages. Buddy AI currently supports up to ${MAX_PDF_PAGES} pages at a time. Please upload a shorter PDF.`);
+    }
+    const pages: PdfPage[] = [];
 
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    const page = await document.getPage(pageNumber);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-    pages.push({ pageNumber, text, wordCount: countWords(text) });
-  }
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      const page = await document.getPage(pageNumber);
+      try {
+        const content = await page.getTextContent();
+        const text = cleanupExtractedText(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+        const candidate = { pageNumber, text, wordCount: countWords(text), extractionMethod: "digital" as const };
+        pages.push({ ...candidate, extractionMethod: isUsablePageText(candidate) ? "digital" : "none" });
+      } finally {
+        page.cleanup();
+      }
+    }
 
-  const combinedText = pages.map((page) => page.text).filter(Boolean).join("\n\n").trim();
-  const totalWordCount = pages.reduce((total, page) => total + page.wordCount, 0);
-  if (combinedText.length < 40 || totalWordCount < 10) {
-    throw new Error("This looks like a scanned PDF with no readable text.");
+    const combinedText = pages.map((page) => page.text).filter(Boolean).join("\n\n").trim();
+    const totalWordCount = pages.reduce((total, page) => total + page.wordCount, 0);
+    return {
+      fileName: file.name,
+      fileSize: file.size,
+      pageCount: document.numPages,
+      pages,
+      totalWordCount,
+      combinedText,
+      extractionMethod: "digital",
+      ocrPageCount: 0,
+    };
+  } finally {
+    await loadingTask.destroy().catch(() => undefined);
   }
-  return { fileName: file.name, fileSize: file.size, pageCount: document.numPages, pages, totalWordCount, combinedText };
 }

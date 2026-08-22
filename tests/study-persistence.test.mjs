@@ -84,6 +84,7 @@ function quizPayload(overrides = {}) {
     sourceFileName: null,
     sourcePageCount: null,
     sourceWordCount: 11,
+    extractionMethod: null,
     pdfStudyMode: null,
     selectedPageStart: null,
     selectedPageEnd: null,
@@ -118,6 +119,7 @@ function pdfFlashcardPayload() {
     sourceFileName: "Physics revision.pdf",
     sourcePageCount: 80,
     sourceWordCount: 24_000,
+    extractionMethod: "hybrid",
     pdfStudyMode: "selected",
     selectedPageStart: 20,
     selectedPageEnd: 35,
@@ -135,7 +137,7 @@ function pdfFlashcardPayload() {
 
 async function createHarness() {
   const database = new LocalD1Database();
-  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql"]) {
+  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql"]) {
     const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
   }
@@ -250,6 +252,7 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
   assert.equal(pdfSet.studySet.sourceFileName, "Physics revision.pdf");
   assert.equal(pdfSet.studySet.sourcePageCount, 80);
   assert.equal(pdfSet.studySet.sourceWordCount, 24_000);
+  assert.equal(pdfSet.studySet.extractionMethod, "hybrid");
   assert.equal(pdfSet.studySet.pdfStudyMode, "selected");
   assert.equal(pdfSet.studySet.selectedPageStart, 20);
   assert.equal(pdfSet.studySet.selectedPageEnd, 35);

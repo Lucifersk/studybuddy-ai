@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "public/pdf.worker.min.mjs",
+    "public/ocr/**",
     "tmp/**",
     "next-env.d.ts",
   ]),

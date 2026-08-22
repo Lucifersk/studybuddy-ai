@@ -10,6 +10,7 @@ export const studySets = sqliteTable("study_sets", {
   sourceFileName: text("source_file_name"),
   sourcePageCount: integer("source_page_count"),
   sourceWordCount: integer("source_word_count").notNull(),
+  extractionMethod: text("extraction_method", { enum: ["digital", "ocr", "hybrid"] }),
   pdfStudyMode: text("pdf_study_mode", { enum: ["complete", "selected", "first-2000"] }),
   selectedPageStart: integer("selected_page_start"),
   selectedPageEnd: integer("selected_page_end"),

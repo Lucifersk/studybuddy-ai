@@ -90,6 +90,26 @@ test("keeps Phase 2A large-PDF behavior wired into the app", async () => {
   assert.match(deduper, /LARGE_PDF_QUIZ_LIMIT = 24/);
 });
 
+test("wires Phase 2G OCR as an explicit local fallback with durable extraction metadata", async () => {
+  const [input, extractor, ocr, persistence, migration] = await Promise.all([
+    readFile(new URL("../app/components/InputScreen.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/utils/pdfExtractor.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/utils/pdfOcr.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/services/studyPersistence.ts", import.meta.url), "utf8"),
+    readFile(new URL("../drizzle/0002_perpetual_ghost_rider.sql", import.meta.url), "utf8"),
+  ]);
+  assert.match(extractor, /getTextContent/);
+  assert.match(input, /This PDF appears to contain scanned pages/);
+  assert.match(input, /Your PDF is not uploaded to an OCR service/);
+  assert.match(input, /Scan PDF/);
+  assert.match(input, />Cancel</);
+  assert.match(ocr, /MAX_OCR_PAGES = 30/);
+  assert.match(ocr, /workerPath: "\/ocr\/worker\.min\.js"/);
+  assert.match(ocr, /for \(const selectedPage of selectedPages\)/);
+  assert.match(persistence, /extraction_method/);
+  assert.match(migration, /ADD `extraction_method` text/);
+});
+
 test("keeps auth identity server-side and preserves local study state across auth redirects", async () => {
   const [page, auth, app] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),

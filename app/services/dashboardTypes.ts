@@ -1,4 +1,4 @@
-import type { Flashcard, GenerationSettings, MaterialSource, QuizQuestion } from "../types";
+import type { Flashcard, GenerationSettings, MaterialSource, PdfExtractionMethod, QuizQuestion } from "../types";
 
 export type DashboardStudySet = {
   id: string;
@@ -42,6 +42,7 @@ export type SavedStudySet = {
     sourceFileName: string | null;
     sourcePageCount: number | null;
     sourceWordCount: number;
+    extractionMethod: PdfExtractionMethod | null;
     pdfStudyMode: "complete" | "selected" | "first-2000" | null;
     selectedPageStart: number | null;
     selectedPageEnd: number | null;

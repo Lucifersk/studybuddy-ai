@@ -15,6 +15,13 @@
       "when": 1787430611202,
       "tag": "0001_lonely_molly_hayes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1787431695766,
+      "tag": "0002_perpetual_ghost_rider",
+      "breakpoints": true
     }
   ]
 }

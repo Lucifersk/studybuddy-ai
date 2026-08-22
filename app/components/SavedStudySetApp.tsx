@@ -23,6 +23,12 @@ function sourcePreview(text: string) {
   return clean.length > 180 ? `${clean.slice(0, 177)}…` : clean;
 }
 
+function extractionLabel(method: SavedStudySet["studySet"]["extractionMethod"]) {
+  if (method === "ocr") return "Scanned with OCR";
+  if (method === "hybrid") return "Digital + OCR text";
+  return method === "digital" ? "Digital PDF text" : null;
+}
+
 export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPath, signOutPath }: Props) {
   const [studySet, setStudySet] = useState<SavedStudySet | null>(null);
   const [history, setHistory] = useState<SavedQuizAttempt | null>(null);
@@ -106,7 +112,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
           <div className="saved-detail-card">
             <div className="saved-detail-heading"><span className={`source-icon ${studySet.studySet.sourceType}`} aria-hidden="true">{studySet.studySet.sourceType === "pdf" ? "PDF" : "Aa"}</span><div><span className="step-label">Saved study set</span><h1>{studySet.studySet.title}</h1><p>{studySet.studySet.sourceType === "pdf" ? studySet.studySet.sourceFileName || "PDF material" : "Pasted notes"} · Saved {displayDate(studySet.studySet.createdAt)}</p></div></div>
             <div className="saved-stats"><span><b>{studySet.flashcards.length}</b> Flashcards</span><span><b>{studySet.quiz.length}</b> Quiz questions</span><span><b>{studySet.latestAttempt ? `${studySet.latestAttempt.percentage}%` : "—"}</b> Latest score</span></div>
-            {studySet.studySet.generationSettings && <div className="generation-metadata" aria-label="Generation settings"><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></div>}
+            {(studySet.studySet.generationSettings || extractionLabel(studySet.studySet.extractionMethod)) && <div className="generation-metadata" aria-label="Study set metadata">{extractionLabel(studySet.studySet.extractionMethod) && <span>{extractionLabel(studySet.studySet.extractionMethod)}</span>}{studySet.studySet.generationSettings && <><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></>}</div>}
             {studySet.studySet.sourceText && <div className="source-preview"><small>Source preview</small><p>{sourcePreview(studySet.studySet.sourceText)}</p></div>}
             <div className="saved-actions">
               <button className="primary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Review flashcards <span>→</span></button>

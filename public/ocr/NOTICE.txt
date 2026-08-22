@@ -1,0 +1,7 @@
+Buddy AI bundles local browser OCR assets from Tesseract.js 7.0.0,
+tesseract.js-core 7.0.0, and the English traineddata package.
+
+Tesseract.js and tesseract.js-core are licensed under Apache-2.0.
+The traineddata is distributed by @tesseract.js-data/eng for Tesseract.js.
+These assets execute locally in the user's browser; uploaded PDF contents are
+not sent to an OCR service.
