@@ -1,4 +1,4 @@
-import type { Flashcard, MaterialSource, QuizQuestion } from "../types";
+import type { Flashcard, GenerationSettings, MaterialSource, QuizQuestion } from "../types";
 
 export type DashboardStudySet = {
   id: string;
@@ -46,6 +46,7 @@ export type SavedStudySet = {
     selectedPageStart: number | null;
     selectedPageEnd: number | null;
     studiedWordCount: number;
+    generationSettings: GenerationSettings | null;
     createdAt: string;
     updatedAt: string;
   };

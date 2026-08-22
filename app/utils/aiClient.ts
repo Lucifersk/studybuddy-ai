@@ -1,6 +1,6 @@
-import type { GenerationResult, StudyMode } from "../types";
+import type { GenerationChunkContext, GenerationRequestSettings, GenerationResult, StudyMode } from "../types";
 
-export async function generateStudyMaterial(notes: string, mode: StudyMode): Promise<GenerationResult> {
+export async function generateStudyMaterial(notes: string, mode: StudyMode, settings: GenerationRequestSettings, chunk?: GenerationChunkContext): Promise<GenerationResult> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20_000);
 
@@ -8,7 +8,7 @@ export async function generateStudyMaterial(notes: string, mode: StudyMode): Pro
     const response = await fetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ notes, mode }),
+      body: JSON.stringify({ notes, mode, settings, chunk }),
       signal: controller.signal,
     });
 

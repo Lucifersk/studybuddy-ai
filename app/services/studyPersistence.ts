@@ -1,5 +1,6 @@
-import type { Flashcard, MaterialSource, PdfStudyMode, QuizQuestion } from "../types";
+import type { Flashcard, GenerationSettings, MaterialSource, PdfStudyMode, QuizQuestion } from "../types";
 import type { DashboardData, SavedQuizAttempt } from "./dashboardTypes";
+import { createDefaultGenerationSettings, parseStoredGenerationSettings } from "../utils/generationSettings.ts";
 
 export type D1PreparedStatementLike = {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -32,6 +33,7 @@ export type SaveStudySetInput = StudySourceInput & {
   contentType: "flashcards" | "quiz";
   flashcards: Flashcard[];
   quiz: QuizQuestion[];
+  generationSettings: GenerationSettings;
 };
 
 export type SaveQuizAttemptInput = {
@@ -53,6 +55,7 @@ type StudySetRow = {
   selected_page_start: number | null;
   selected_page_end: number | null;
   studied_word_count: number;
+  generation_settings_json: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -192,6 +195,11 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     throw new StudyPersistenceError("PDF study mode is invalid.", 400);
   }
 
+  const generationSettings = row.generationSettings === undefined
+    ? createDefaultGenerationSettings()
+    : parseStoredGenerationSettings(row.generationSettings);
+  if (!generationSettings) throw new StudyPersistenceError("Generation settings are invalid.", 400);
+
   const parsed: SaveStudySetInput = {
     clientSaveKey: identifier(row.clientSaveKey, "Save key")!,
     studySetId: identifier(row.studySetId, "Study set", true),
@@ -208,6 +216,7 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     contentType,
     flashcards: contentType === "flashcards" ? parseFlashcards(row.flashcards) : [],
     quiz: contentType === "quiz" ? parseQuiz(row.quiz) : [],
+    generationSettings,
   };
 
   if (sourceType === "manual" && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd)) {
@@ -260,6 +269,7 @@ function sourceValues(input: SaveStudySetInput): unknown[] {
     input.selectedPageStart,
     input.selectedPageEnd,
     input.studiedWordCount,
+    JSON.stringify(input.generationSettings),
   ];
 }
 
@@ -292,7 +302,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   const now = Date.now();
   if (studySetId) {
     const statements = [
-      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
         .bind(...sourceValues(input), now, studySetId, userId),
       ...contentStatements(db, input, studySetId, now, true),
     ];
@@ -301,7 +311,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   }
 
   studySetId = crypto.randomUUID();
-  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
   try {
     await db.batch([insert, ...contentStatements(db, input, studySetId, now, false)]);
@@ -320,6 +330,15 @@ function parseOptions(raw: string): string[] {
     return options;
   } catch {
     throw new StudyPersistenceError("Saved quiz data is invalid.", 500);
+  }
+}
+
+function parseGenerationSettingsJson(raw: string | null): GenerationSettings | null {
+  if (!raw) return null;
+  try {
+    return parseStoredGenerationSettings(JSON.parse(raw));
+  } catch {
+    return null;
   }
 }
 
@@ -344,6 +363,7 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       selectedPageStart: studySet.selected_page_start,
       selectedPageEnd: studySet.selected_page_end,
       studiedWordCount: studySet.studied_word_count,
+      generationSettings: parseGenerationSettingsJson(studySet.generation_settings_json),
       createdAt: new Date(studySet.created_at).toISOString(),
       updatedAt: new Date(studySet.updated_at).toISOString(),
     },

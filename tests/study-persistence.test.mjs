@@ -89,6 +89,14 @@ function quizPayload(overrides = {}) {
     selectedPageEnd: null,
     studiedWordCount: 11,
     contentType: "quiz",
+    generationSettings: {
+      difficulty: "hard",
+      subject: "biology",
+      customSubject: "",
+      examType: "university-exam",
+      flashcardCount: 10,
+      quizQuestionCount: 15,
+    },
     flashcards: [],
     quiz: [
       { question: "Question 1?", options: ["A1", "B1", "C1", "D1"], correctIndex: 0 },
@@ -127,9 +135,9 @@ function pdfFlashcardPayload() {
 
 async function createHarness() {
   const database = new LocalD1Database();
-  const migration = await readFile(new URL("../drizzle/0000_strong_pride.sql", import.meta.url), "utf8");
-  for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) {
-    database.sqlite.exec(statement);
+  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql"]) {
+    const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
+    for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
   }
 
   async function request(path, { identity, method = "GET", body } = {}) {
@@ -198,6 +206,7 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
   assert.deepEqual(ownSet.quiz.map((question) => question.position), [0, 1, 2, 3]);
   assert.deepEqual(ownSet.quiz[2].options, ["A3", "B3", "C3", "D3"]);
   assert.equal(ownSet.quiz[2].correctIndex, 2);
+  assert.deepEqual(ownSet.studySet.generationSettings, quizPayload().generationSettings);
 
   for (const [method, body] of [["GET", undefined], ["PATCH", { title: "Stolen" }], ["DELETE", undefined]]) {
     const response = await request(`/api/study-sets/${studySetId}`, { identity: userB, method, body });

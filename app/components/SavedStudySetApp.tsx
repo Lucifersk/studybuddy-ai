@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { SavedQuizAttempt, SavedStudySet } from "../services/dashboardTypes";
 import { loadQuizAttemptRequest, loadStudySetRequest, PersistenceRequestError, saveQuizAttemptRequest } from "../services/studyPersistenceClient";
+import { labelForDifficulty, labelForExamType, labelForSubject } from "../utils/generationSettings";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
 import { QuizScreen } from "./QuizScreen";
@@ -105,6 +106,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
           <div className="saved-detail-card">
             <div className="saved-detail-heading"><span className={`source-icon ${studySet.studySet.sourceType}`} aria-hidden="true">{studySet.studySet.sourceType === "pdf" ? "PDF" : "Aa"}</span><div><span className="step-label">Saved study set</span><h1>{studySet.studySet.title}</h1><p>{studySet.studySet.sourceType === "pdf" ? studySet.studySet.sourceFileName || "PDF material" : "Pasted notes"} · Saved {displayDate(studySet.studySet.createdAt)}</p></div></div>
             <div className="saved-stats"><span><b>{studySet.flashcards.length}</b> Flashcards</span><span><b>{studySet.quiz.length}</b> Quiz questions</span><span><b>{studySet.latestAttempt ? `${studySet.latestAttempt.percentage}%` : "—"}</b> Latest score</span></div>
+            {studySet.studySet.generationSettings && <div className="generation-metadata" aria-label="Generation settings"><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></div>}
             {studySet.studySet.sourceText && <div className="source-preview"><small>Source preview</small><p>{sourcePreview(studySet.studySet.sourceText)}</p></div>}
             <div className="saved-actions">
               <button className="primary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Review flashcards <span>→</span></button>

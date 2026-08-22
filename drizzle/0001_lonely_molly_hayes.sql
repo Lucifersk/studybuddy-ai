@@ -1,0 +1,1 @@
+ALTER TABLE `study_sets` ADD `generation_settings_json` text;

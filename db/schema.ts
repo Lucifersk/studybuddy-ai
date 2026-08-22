@@ -14,6 +14,7 @@ export const studySets = sqliteTable("study_sets", {
   selectedPageStart: integer("selected_page_start"),
   selectedPageEnd: integer("selected_page_end"),
   studiedWordCount: integer("studied_word_count").notNull(),
+  generationSettingsJson: text("generation_settings_json"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [

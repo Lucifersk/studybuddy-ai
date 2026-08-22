@@ -1,6 +1,31 @@
 export type StudyMode = "flashcards" | "quiz";
 export type MaterialSource = "manual" | "pdf";
 export type PdfStudyMode = "complete" | "selected" | "first-2000";
+export type Difficulty = "easy" | "medium" | "hard";
+export type SubjectChoice = "auto" | "biology" | "chemistry" | "physics" | "mathematics" | "computer-science" | "history" | "geography" | "business" | "economics" | "psychology" | "other";
+export type ExamType = "general-revision" | "school-exam" | "university-exam" | "competitive-exam" | "interview-preparation" | "certification-exam";
+
+export type GenerationSettings = {
+  difficulty: Difficulty;
+  subject: SubjectChoice;
+  customSubject: string;
+  examType: ExamType;
+  flashcardCount: number;
+  quizQuestionCount: number;
+};
+
+export type GenerationRequestSettings = {
+  difficulty: Difficulty;
+  subject: SubjectChoice;
+  customSubject?: string;
+  examType: ExamType;
+  count: number;
+};
+
+export type GenerationChunkContext = {
+  index: number;
+  total: number;
+};
 
 export type PdfPage = {
   pageNumber: number;

@@ -1,9 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { ExtractedPdf, MaterialSource, PageRange, PdfStudyMode, StudyMode } from "../types";
+import type { ExtractedPdf, GenerationSettings, MaterialSource, PageRange, PdfStudyMode, StudyMode } from "../types";
+import { generationSettingsError } from "../utils/generationSettings";
 import { extractTextFromPdf } from "../utils/pdfExtractor";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
+import { GenerationControls } from "./GenerationControls";
 
 type Props = {
   notes: string;
@@ -17,6 +19,8 @@ type Props = {
   onPdfCleared: () => void;
   onPdfExtracted: (pdf: ExtractedPdf) => void;
   onGenerate: (mode: StudyMode) => void;
+  generationSettings: GenerationSettings;
+  setGenerationSettings: (settings: GenerationSettings) => void;
   error: string;
   clearError: () => void;
   onError: (message: string) => void;
@@ -34,6 +38,8 @@ export function InputScreen({
   onPdfCleared,
   onPdfExtracted,
   onGenerate,
+  generationSettings,
+  setGenerationSettings,
   error,
   clearError,
   onError,
@@ -46,7 +52,8 @@ export function InputScreen({
     !Number.isInteger(pageRange.start) || !Number.isInteger(pageRange.end) || pageRange.start < 1 || pageRange.end < pageRange.start || pageRange.end > pdfData.pageCount
   ));
   const materialReady = isLargePdf ? Boolean(pdfData && pdfData.totalWordCount >= 5) : wordCount >= 5;
-  const invalid = !materialReady || pdfState === "reading" || rangeInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT);
+  const settingsInvalid = Boolean(generationSettingsError(generationSettings));
+  const invalid = !materialReady || pdfState === "reading" || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT);
 
   async function readPdf(file?: File) {
     if (!file) return;
@@ -164,6 +171,7 @@ export function InputScreen({
         )}
 
         <div className="action-label"><span className="step-label">Step 2</span><b>Choose how you want to study</b></div>
+        <GenerationControls settings={generationSettings} isLargePdf={isLargePdf} onChange={(next) => { setGenerationSettings(next); clearError(); }} />
         <div className="action-grid">
           <button type="button" disabled={invalid} onClick={() => onGenerate("flashcards")} className="action-card flashcard-action">
             <span className="action-icon" aria-hidden="true">▣</span><span><b>Generate Flashcards</b><small>Quick recall &amp; active review</small></span><span aria-hidden="true">→</span>
