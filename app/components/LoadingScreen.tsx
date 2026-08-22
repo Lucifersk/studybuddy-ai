@@ -17,7 +17,7 @@ export function LoadingScreen({ mode }: { mode: StudyMode }) {
   return (
     <section className="loading-screen" aria-live="polite">
       <div className="loader-orbit"><span>✦</span></div>
-      <p className="step-label">StudyBuddy is thinking</p>
+      <p className="step-label">Buddy AI is thinking</p>
       <h1>{messages[index]}</h1>
       <p>We’re turning your material into a focused study session.</p>
       <div className="loading-dots"><i /><i /><i /></div>

@@ -56,8 +56,8 @@ export default function Home() {
   return (
     <main className="app-shell">
       <nav className="topbar" aria-label="Primary navigation">
-        <button className="brand" onClick={() => startOver(false)} aria-label="StudyBuddy AI home">
-          <span className="brand-mark" aria-hidden="true">S</span><span>StudyBuddy <em>AI</em></span>
+        <button className="brand" onClick={() => startOver(false)} aria-label="Buddy AI home">
+          <span className="brand-mark" aria-hidden="true">B</span><span>Buddy <em>AI</em></span>
         </button>
         <span className="session-pill"><i /> Private session</span>
       </nav>
