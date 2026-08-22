@@ -8,6 +8,7 @@ import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
 import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
+import { StudySetActions } from "./StudySetActions";
 
 type Props = { studySetId: string; initialAttemptId: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
 type Screen = "detail" | "flashcards" | "quiz" | "results";
@@ -31,6 +32,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
   const [attemptMessage, setAttemptMessage] = useState("");
   const [attemptWarning, setAttemptWarning] = useState(false);
   const [quizRun, setQuizRun] = useState(0);
+  const [managementNotice, setManagementNotice] = useState("");
   const submitted = useRef(false);
 
   const loadSet = useCallback(async () => {
@@ -81,9 +83,19 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
 
   const resultQuestions = history?.questions || studySet?.quiz || [];
 
+  function renamed(title: string, updatedAt: string) {
+    setStudySet((current) => current ? {
+      ...current,
+      studySet: { ...current.studySet, title, updatedAt },
+      latestAttempt: current.latestAttempt ? { ...current.latestAttempt, studySetTitle: title } : null,
+    } : current);
+    setManagementNotice("Study set renamed.");
+  }
+
   return (
     <main className="app-shell saved-set-shell">
       <AppHeader user={user} signInPath={signInPath} signOutPath={signOutPath} />
+      {managementNotice && <div className="dashboard-notice detail-notice" role="status"><span>✓</span>{managementNotice}<button type="button" onClick={() => setManagementNotice("")} aria-label="Dismiss message">×</button></div>}
       {loading && <div className="saved-loading" role="status"><i /><b>Loading your saved study set…</b></div>}
       {error && <div className="dashboard-error saved-error" role="alert"><b>We couldn’t open this study set</b><p>{error}</p><div><button className="secondary-button" onClick={() => initialAttemptId ? window.location.assign(`/study/${encodeURIComponent(studySetId)}`) : void loadSet()}>Try again</button><a className="text-link" href="/dashboard">Back to dashboard</a></div></div>}
 
@@ -99,6 +111,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
               <button className="secondary-button" disabled={!studySet.quiz.length} onClick={retryQuiz}>Take quiz</button>
               {studySet.latestAttempt && <a className="text-link" href={`/study/${encodeURIComponent(studySetId)}?attempt=${encodeURIComponent(studySet.latestAttempt.id)}`}>View latest result</a>}
             </div>
+            <div className="detail-management"><span>Manage this study set</span><StudySetActions variant="buttons" studySetId={studySetId} title={studySet.studySet.title} signInPath={signInPath} onRenamed={renamed} onDeleted={() => window.location.assign("/dashboard?deleted=1")} /></div>
           </div>
         </section>
       )}

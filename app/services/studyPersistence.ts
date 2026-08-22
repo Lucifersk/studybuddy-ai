@@ -368,7 +368,7 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
 }
 
 export async function getDashboardSummary(db: D1DatabaseLike, userId: string, studySetLimit = 6, attemptLimit = 5): Promise<DashboardData> {
-  const safeStudySetLimit = integerValue(studySetLimit, "Study set limit", 1, 12);
+  const safeStudySetLimit = integerValue(studySetLimit, "Study set limit", 1, 100);
   const safeAttemptLimit = integerValue(attemptLimit, "Attempt limit", 1, 10);
   const [sets, attempts, progress] = await Promise.all([
     db.prepare(`
@@ -494,7 +494,7 @@ export async function getQuizAttemptDetails(db: D1DatabaseLike, userId: string, 
 export async function renameStudySet(db: D1DatabaseLike, userId: string, id: string, rawInput: unknown) {
   if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
   const row = objectValue(rawInput);
-  const title = requiredString(row.title, "Title", 120);
+  const title = requiredString(row.title, "Title", 100);
   await ownedStudySet(db, userId, id);
   const updatedAt = Date.now();
   await db.prepare("UPDATE study_sets SET title = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(title, updatedAt, id, userId).run();

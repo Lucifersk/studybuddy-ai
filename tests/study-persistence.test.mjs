@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { filterAndSortStudySets } from "../app/utils/studySetManagement.ts";
 import {
   StudyPersistenceError,
   deleteStudySet,
@@ -302,4 +303,49 @@ test("dashboard limits and sorts recent sets and quiz retakes without N+1 detail
   const newestHistory = await request(`/api/quiz-attempts/${attemptIds.at(-1)}`, { identity: userA });
   assert.equal(newestHistory.status, 200);
   assert.deepEqual((await newestHistory.json()).answers, [0, 1, 2, 3]);
+});
+
+test("rename validation and cascading deletion remain owner-safe and durable", async () => {
+  const { database, request } = await createHarness();
+  const created = await request("/api/study-sets", { identity: userA, method: "POST", body: quizPayload({ clientSaveKey: "management_set_key_123" }) });
+  const { studySetId } = await created.json();
+  const attempt = await request("/api/quiz-attempts", { identity: userA, method: "POST", body: { studySetId, clientAttemptKey: "management_attempt_123", answers: [0, 1, 2, 3] } });
+  assert.equal(attempt.status, 201);
+  assert.deepEqual({ sets: database.count("study_sets"), questions: database.count("quiz_questions"), attempts: database.count("quiz_attempts"), answers: database.count("quiz_answers") }, { sets: 1, questions: 4, attempts: 1, answers: 4 });
+
+  for (const title of ["", "   ", "x".repeat(101)]) {
+    const response = await request(`/api/study-sets/${studySetId}`, { identity: userA, method: "PATCH", body: { title } });
+    assert.equal(response.status, 400);
+  }
+  const maxTitle = "M".repeat(100);
+  const maxRename = await request(`/api/study-sets/${studySetId}`, { identity: userA, method: "PATCH", body: { title: `  ${maxTitle}  ` } });
+  assert.equal(maxRename.status, 200);
+  assert.equal((await maxRename.json()).title, maxTitle);
+  assert.equal((await (await request(`/api/study-sets/${studySetId}`, { identity: userA })).json()).studySet.title, maxTitle);
+
+  assert.equal((await request(`/api/study-sets/${studySetId}`, { identity: userB, method: "PATCH", body: { title: "Foreign rename" } })).status, 404);
+  assert.equal((await request(`/api/study-sets/${studySetId}`, { identity: userB, method: "DELETE" })).status, 404);
+
+  const deleted = await request(`/api/study-sets/${studySetId}`, { identity: userA, method: "DELETE" });
+  assert.equal(deleted.status, 204);
+  assert.deepEqual({ sets: database.count("study_sets"), questions: database.count("quiz_questions"), attempts: database.count("quiz_attempts"), answers: database.count("quiz_answers") }, { sets: 0, questions: 0, attempts: 0, answers: 0 });
+  assert.equal((await request(`/api/study-sets/${studySetId}`, { identity: userA, method: "PATCH", body: { title: "Stale tab rename" } })).status, 404);
+  assert.deepEqual((await (await request("/api/dashboard", { identity: userA })).json()).recentAttempts, []);
+});
+
+test("study-set search, source filters, and all sort options compose predictably", () => {
+  const sets = [
+    { id: "biology_notes", title: "Cell Biology", sourceType: "manual", sourceFileName: null, flashcardCount: 4, quizQuestionCount: 0, latestScore: null, createdAt: "2026-08-20T00:00:00.000Z", updatedAt: "2026-08-23T00:00:00.000Z", lastStudiedAt: "2026-08-23T00:00:00.000Z" },
+    { id: "physics_pdf", title: "Forces Review", sourceType: "pdf", sourceFileName: "Physics Chapter 4.pdf", flashcardCount: 4, quizQuestionCount: 0, latestScore: null, createdAt: "2026-08-22T00:00:00.000Z", updatedAt: "2026-08-22T00:00:00.000Z", lastStudiedAt: "2026-08-22T00:00:00.000Z" },
+    { id: "algebra_notes", title: "algebra basics", sourceType: "manual", sourceFileName: null, flashcardCount: 0, quizQuestionCount: 4, latestScore: 75, createdAt: "2026-08-21T00:00:00.000Z", updatedAt: "2026-08-21T00:00:00.000Z", lastStudiedAt: "2026-08-21T00:00:00.000Z" },
+  ];
+
+  assert.deepEqual(filterAndSortStudySets(sets, "  BIOLOGY ", "all", "updated").map((set) => set.id), ["biology_notes"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "chapter 4", "pdf", "updated").map((set) => set.id), ["physics_pdf"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "biology", "pdf", "updated"), []);
+  assert.deepEqual(filterAndSortStudySets(sets, "", "manual", "updated").map((set) => set.id), ["biology_notes", "algebra_notes"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "", "all", "newest").map((set) => set.id), ["physics_pdf", "algebra_notes", "biology_notes"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "", "all", "oldest").map((set) => set.id), ["biology_notes", "algebra_notes", "physics_pdf"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "", "all", "name-asc").map((set) => set.id), ["algebra_notes", "biology_notes", "physics_pdf"]);
+  assert.deepEqual(filterAndSortStudySets(sets, "", "all", "name-desc").map((set) => set.id), ["physics_pdf", "biology_notes", "algebra_notes"]);
 });

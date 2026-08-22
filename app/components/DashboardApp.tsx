@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { DashboardData, DashboardQuizAttempt, DashboardStudySet } from "../services/dashboardTypes";
 import { loadDashboardRequest, PersistenceRequestError } from "../services/studyPersistenceClient";
+import { filterAndSortStudySets, type StudySetSort, type StudySetSourceFilter } from "../utils/studySetManagement";
 import { AppHeader } from "./AppHeader";
+import { StudySetActions } from "./StudySetActions";
 
 type Props = { user: ChatGPTUser; signInPath: string; signOutPath: string };
 const SESSION_KEY = "buddy-ai:auth-redirect-study-session";
@@ -26,7 +28,7 @@ function firstName(user: ChatGPTUser) {
   return value.trim().split(/\s+/)[0];
 }
 
-function StudySetCard({ set }: { set: DashboardStudySet }) {
+function StudySetCard({ set, signInPath, onRenamed, onDeleted }: { set: DashboardStudySet; signInPath: string; onRenamed: (title: string, updatedAt: string) => void; onDeleted: () => void }) {
   return (
     <article className="dashboard-set-card">
       <div className={`source-icon ${set.sourceType}`} aria-hidden="true">{set.sourceType === "pdf" ? "PDF" : "Aa"}</div>
@@ -38,7 +40,10 @@ function StudySetCard({ set }: { set: DashboardStudySet }) {
           <span>{set.quizQuestionCount} quiz question{set.quizQuestionCount === 1 ? "" : "s"}</span>
         </div>
       </div>
-      <a className="open-set" href={`/study/${encodeURIComponent(set.id)}`} aria-label={`Open ${set.title}`}>Open <span>→</span></a>
+      <div className="set-card-actions">
+        <a className="open-set" href={`/study/${encodeURIComponent(set.id)}`} aria-label={`Open ${set.title}`}>Open <span>→</span></a>
+        <StudySetActions studySetId={set.id} title={set.title} signInPath={signInPath} onRenamed={onRenamed} onDeleted={onDeleted} />
+      </div>
     </article>
   );
 }
@@ -57,6 +62,10 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [hasSession, setHasSession] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<StudySetSourceFilter>("all");
+  const [sort, setSort] = useState<StudySetSort>("updated");
+  const [notice, setNotice] = useState("");
 
   const load = useCallback(() => {
     setError("");
@@ -70,10 +79,42 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setHasSession(Boolean(window.sessionStorage.getItem(SESSION_KEY)));
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("deleted") === "1") {
+        setNotice("Study set deleted.");
+        url.searchParams.delete("deleted");
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      }
       load();
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  const visibleSets = useMemo(() => data ? filterAndSortStudySets(data.studySets, query, sourceFilter, sort) : [], [data, query, sourceFilter, sort]);
+  const controlsActive = Boolean(query.trim()) || sourceFilter !== "all" || sort !== "updated";
+
+  function renamed(setId: string, title: string, updatedAt: string) {
+    setData((current) => current ? {
+      ...current,
+      studySets: current.studySets.map((set) => set.id === setId ? { ...set, title, updatedAt } : set),
+      recentAttempts: current.recentAttempts.map((attempt) => attempt.studySetId === setId ? { ...attempt, studySetTitle: title } : attempt),
+    } : current);
+    setNotice("Study set renamed.");
+  }
+
+  function deleted(setId: string) {
+    setData((current) => current ? {
+      ...current,
+      studySets: current.studySets.filter((set) => set.id !== setId),
+      recentAttempts: current.recentAttempts.filter((attempt) => attempt.studySetId !== setId),
+    } : current);
+    setNotice("Study set deleted.");
+    void loadDashboardRequest().then(setData).catch(() => undefined);
+  }
+
+  function clearControls() {
+    setQuery(""); setSourceFilter("all"); setSort("updated");
+  }
 
   return (
     <main className="app-shell dashboard-shell">
@@ -86,6 +127,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
             <Link className="primary-button link-button" href="/?new=1">＋ New Study</Link>
           </div>
         </header>
+        {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
         {!data && !error && <div className="dashboard-loading" role="status" aria-label="Loading dashboard"><i /><i /><i /></div>}
         {error && <div className="dashboard-error" role="alert"><b>Dashboard couldn’t load</b><p>{error}</p><button className="secondary-button" onClick={load}>Try again</button></div>}
@@ -103,16 +145,26 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
                 <span aria-hidden="true">✦</span><h2>Your study space is ready</h2><p>Create and save your first study set. It will appear here automatically.</p><Link className="primary-button link-button" href="/?new=1">Create your first study set</Link>
               </section>
             ) : (
+              <>
+              <section className="library-controls" aria-label="Study set controls">
+                <label className="search-control"><span className="visually-hidden">Search study sets</span><i aria-hidden="true">⌕</i><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search study sets…" />{query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search">×</button>}</label>
+                <div className="source-filters" role="group" aria-label="Filter by source">
+                  {(["all", "pdf", "manual"] as const).map((value) => <button type="button" key={value} className={sourceFilter === value ? "active" : ""} aria-pressed={sourceFilter === value} onClick={() => setSourceFilter(value)}>{value === "manual" ? "Notes" : value === "pdf" ? "PDF" : "All"}</button>)}
+                </div>
+                <label className="sort-control"><span>Sort</span><select value={sort} onChange={(event) => setSort(event.target.value as StudySetSort)}><option value="updated">Recently updated</option><option value="newest">Newest created</option><option value="oldest">Oldest created</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
+              </section>
               <div className="dashboard-columns">
                 <section className="dashboard-section">
-                  <div className="dashboard-section-heading"><div><span className="step-label">Library</span><h2>Recent Study Sets</h2></div><small>Latest {data.studySets.length}</small></div>
-                  <div className="study-set-list">{data.studySets.map((set) => <StudySetCard key={set.id} set={set} />)}</div>
+                  <div className="dashboard-section-heading"><div><span className="step-label">Library</span><h2>Study Sets</h2></div><small>{visibleSets.length} of {data.studySets.length}</small></div>
+                  {visibleSets.length ? <div className="study-set-list">{visibleSets.map((set) => <StudySetCard key={set.id} set={set} signInPath={signInPath} onRenamed={(title, updatedAt) => renamed(set.id, title, updatedAt)} onDeleted={() => deleted(set.id)} />)}</div> : <div className="filtered-empty"><span aria-hidden="true">⌕</span><h3>No matching study sets</h3><p>{query.trim() ? `No study sets match “${query.trim()}”.` : "No study sets match the selected filters."}</p><button type="button" className="secondary-button" onClick={clearControls}>Clear filters</button></div>}
                 </section>
                 <section className="dashboard-section activity-section">
                   <div className="dashboard-section-heading"><div><span className="step-label">Progress</span><h2>Recent Quiz Activity</h2></div></div>
                   {data.recentAttempts.length ? <div className="attempt-list">{data.recentAttempts.map((attempt) => <AttemptRow key={attempt.id} attempt={attempt} />)}</div> : <div className="activity-empty"><b>No quiz attempts yet</b><p>Take a saved quiz and your scores will appear here.</p></div>}
                 </section>
               </div>
+              {controlsActive && visibleSets.length > 0 && <button type="button" className="clear-controls-button" onClick={clearControls}>Reset search, filters and sorting</button>}
+              </>
             )}
           </>
         )}

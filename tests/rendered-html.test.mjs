@@ -138,9 +138,35 @@ test("wires Phase 2D dashboard and saved-study paths without regenerating saved 
   assert.match(attemptDetailRoute, /getQuizAttemptDetails/);
   assert.match(dashboardPage, /requireChatGPTUser\("\/dashboard"\)/);
   assert.match(studyPage, /requireChatGPTUser\(returnTo\)/);
-  assert.match(dashboardApp, /Recent Study Sets/);
+  assert.match(dashboardApp, /Study Sets/);
   assert.match(dashboardApp, /Recent Quiz Activity/);
   assert.match(savedApp, /loadStudySetRequest/);
   assert.match(savedApp, /saveQuizAttemptRequest/);
   assert.doesNotMatch(savedApp, /generateStudyMaterial|aiClient|\/api\/generate/);
+});
+
+test("wires Phase 2E management through protected APIs and shared accessible UI", async () => {
+  const [dashboardRoute, detailRoute, dashboardApp, savedApp, actions, management, schema] = await Promise.all([
+    readFile(new URL("../app/api/dashboard/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/study-sets/[id]/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/DashboardApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/SavedStudySetApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/StudySetActions.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/utils/studySetManagement.ts", import.meta.url), "utf8"),
+    readFile(new URL("../drizzle/0000_strong_pride.sql", import.meta.url), "utf8"),
+  ]);
+  assert.match(dashboardRoute, /getDashboardSummary\(db, user\.userId, 100, 5\)/);
+  assert.match(detailRoute, /authenticatedPersistenceContext/);
+  assert.match(detailRoute, /renameStudySet/);
+  assert.match(detailRoute, /deleteStudySet/);
+  assert.match(dashboardApp, /Search study sets/);
+  assert.match(dashboardApp, /Recently updated/);
+  assert.match(dashboardApp, /Name A–Z/);
+  assert.match(savedApp, /StudySetActions/);
+  assert.match(actions, /Delete permanently/);
+  assert.match(actions, /showModal\(\)/);
+  assert.match(actions, /onCancel/);
+  assert.match(actions, /disabled=\{busy\}/);
+  assert.match(management, /sourceFileName/);
+  assert.equal((schema.match(/ON DELETE cascade/g) ?? []).length, 5);
 });

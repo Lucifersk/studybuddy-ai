@@ -46,3 +46,20 @@ export async function loadStudySetRequest(id: string) {
 export async function loadQuizAttemptRequest(id: string) {
   return responseJson<SavedQuizAttempt>(await fetch(`/api/quiz-attempts/${encodeURIComponent(id)}`, { cache: "no-store" }));
 }
+
+export async function renameStudySetRequest(id: string, title: string) {
+  const response = await fetch(`/api/study-sets/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  return responseJson<{ studySetId: string; title: string; updatedAt: number }>(response);
+}
+
+export async function deleteStudySetRequest(id: string) {
+  const response = await fetch(`/api/study-sets/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { error?: string };
+    throw new PersistenceRequestError(body.error || "We couldn't delete this study set.", response.status);
+  }
+}
