@@ -1,10 +1,11 @@
-import type { DashboardStudySet } from "../services/dashboardTypes";
+import type { DashboardLecture, DashboardStudySet } from "../services/dashboardTypes";
 
-export type StudySetSourceFilter = "all" | "pdf" | "manual";
+export type DashboardLibraryItem = DashboardStudySet | DashboardLecture;
+export type StudySetSourceFilter = "all" | "pdf" | "manual" | "lecture";
 export type StudySetSort = "updated" | "newest" | "oldest" | "name-asc" | "name-desc";
 
 export function filterAndSortStudySets(
-  sets: DashboardStudySet[],
+  sets: DashboardLibraryItem[],
   query: string,
   sourceFilter: StudySetSourceFilter,
   sort: StudySetSort,

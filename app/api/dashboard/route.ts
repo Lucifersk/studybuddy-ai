@@ -1,5 +1,8 @@
 import { authenticatedPersistenceContext, persistenceErrorResponse } from "../../services/persistenceRoute";
 import { getDashboardSummary } from "../../services/studyPersistence";
+import { getDashboardLectures } from "../../services/lecturePersistence";
+import { getLearningInsightsSummary } from "../../services/learningAnalytics";
+import { getTodayStudyPlanSummary } from "../../services/studyPlanPersistence";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -8,7 +11,14 @@ export async function GET(request: Request) {
   try {
     const { db, user } = await authenticatedPersistenceContext();
     const timezoneOffset = Number(new URL(request.url).searchParams.get("timezoneOffset") ?? 0);
-    return Response.json(await getDashboardSummary(db, user.userId, 100, 5, timezoneOffset));
+    const today = new Date(Date.now() - timezoneOffset * 60_000).toISOString().slice(0, 10);
+    const [data, lectures, learningInsights, todayPlan] = await Promise.all([
+      getDashboardSummary(db, user.userId, 100, 5, timezoneOffset),
+      getDashboardLectures(db, user.userId, 100),
+      getLearningInsightsSummary(db, user.userId),
+      getTodayStudyPlanSummary(db, user.userId, today),
+    ]);
+    return Response.json({ ...data, lectures, learningInsights, todayPlan, progress: { ...data.progress, totalLectures: lectures.length } });
   } catch (error) {
     return persistenceErrorResponse(error, "We couldn't load your dashboard.");
   }

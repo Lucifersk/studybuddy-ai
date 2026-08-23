@@ -19,7 +19,7 @@ type GenerationRequestRow = {
   id: string;
   actor_key: string;
   client_request_id: string;
-  generation_type: "flashcards" | "quiz";
+  generation_type: "flashcards" | "quiz" | "lecture-notes" | "lecture-chapters";
   source_type: UsageSourceType;
   plan: PlanType;
   usage_date: string;
@@ -110,10 +110,10 @@ export function validateGenerationUsageMetadata(value: GenerationUsageMetadata):
   if (!value || !requestIdPattern(value.generationRequestId)) {
     throw new UsagePersistenceError("Generation request ID is invalid.", "invalid_generation_request", 400);
   }
-  if (value.generationType !== "flashcards" && value.generationType !== "quiz") {
+  if (value.generationType !== "flashcards" && value.generationType !== "quiz" && value.generationType !== "lecture-notes" && value.generationType !== "lecture-chapters") {
     throw new UsagePersistenceError("Generation type is invalid.", "invalid_generation_request", 400);
   }
-  if (value.sourceType !== "manual" && value.sourceType !== "pdf" && value.sourceType !== "ocr") {
+  if (value.sourceType !== "manual" && value.sourceType !== "pdf" && value.sourceType !== "ocr" && value.sourceType !== "lecture") {
     throw new UsagePersistenceError("Generation source is invalid.", "invalid_generation_request", 400);
   }
   if (!Number.isInteger(value.chunkCount) || value.chunkCount < 1 || value.chunkCount > 100 || !Number.isInteger(value.chunkIndex) || value.chunkIndex < 0 || value.chunkIndex >= value.chunkCount) {

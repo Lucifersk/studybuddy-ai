@@ -1,15 +1,33 @@
-import type { Flashcard, FlashcardReviewState, GenerationSettings, MaterialSource, PdfExtractionMethod, QuizQuestion } from "../types";
+import type { Flashcard, FlashcardReviewState, GenerationSettings, PdfExtractionMethod, QuizQuestion, StudySetSource } from "../types";
+import type { LearningInsightsSummary } from "./learningAnalyticsTypes";
+import type { StudyPlanTodaySummary } from "./studyPlanTypes";
 
 export type DashboardStudySet = {
   id: string;
   title: string;
-  sourceType: MaterialSource;
+  sourceType: Exclude<StudySetSource, "lecture">;
   sourceFileName: string | null;
   flashcardCount: number;
   quizQuestionCount: number;
   latestScore: number | null;
   reviewDueCount: number;
   reviewNewCount: number;
+  createdAt: string;
+  updatedAt: string;
+  lastStudiedAt: string;
+};
+
+export type DashboardLecture = {
+  id: string;
+  title: string;
+  sourceType: "lecture";
+  sourceFileName: null;
+  durationSeconds: number;
+  wordCount: number;
+  hasAiNotes: boolean;
+  flashcardCount: number;
+  quizQuestionCount: number;
+  chapterCount: number;
   createdAt: string;
   updatedAt: string;
   lastStudiedAt: string;
@@ -27,9 +45,11 @@ export type DashboardQuizAttempt = {
 
 export type DashboardData = {
   studySets: DashboardStudySet[];
+  lectures: DashboardLecture[];
   recentAttempts: DashboardQuizAttempt[];
   progress: {
     totalStudySets: number;
+    totalLectures: number;
     totalAttempts: number;
     averageScore: number | null;
   };
@@ -41,6 +61,8 @@ export type DashboardData = {
     remainingDueCount: number;
     reviewedToday: number;
   };
+  learningInsights?: LearningInsightsSummary;
+  todayPlan?: StudyPlanTodaySummary | null;
 };
 
 export type ReviewFlashcard = Flashcard & {
@@ -60,7 +82,7 @@ export type SavedStudySet = {
   studySet: {
     id: string;
     title: string;
-    sourceType: MaterialSource;
+    sourceType: StudySetSource;
     sourceText: string;
     sourceFileName: string | null;
     sourcePageCount: number | null;
@@ -71,6 +93,8 @@ export type SavedStudySet = {
     selectedPageEnd: number | null;
     studiedWordCount: number;
     generationSettings: GenerationSettings | null;
+    lectureId: string | null;
+    sourceChapterId: string | null;
     createdAt: string;
     updatedAt: string;
   };
@@ -81,7 +105,9 @@ export type SavedStudySet = {
     dueCount: number;
     newCount: number;
     readyCount: number;
+    totalReviewed: number;
   };
+  quizAttemptCount: number;
 };
 
 export type SavedQuizAttempt = {

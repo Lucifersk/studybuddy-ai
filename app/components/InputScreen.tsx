@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { UsageSummary } from "../services/usageTypes";
-import type { ExtractedPdf, GenerationSettings, MaterialSource, OcrProgress, PageRange, PdfStudyMode, StudyMode } from "../types";
+import type { ExtractedPdf, GenerationSettings, OcrProgress, PageRange, PdfStudyMode, StudyMode, StudySetSource } from "../types";
 import { generationSettingsError } from "../utils/generationSettings";
 import { extractTextFromPdf } from "../utils/pdfExtractor";
 import { MAX_OCR_PAGES, OcrCancelledError, countPagesNeedingOcr, ocrPdfPages } from "../utils/pdfOcr";
@@ -14,7 +14,7 @@ import { GenerationControls } from "./GenerationControls";
 type Props = {
   notes: string;
   setNotes: (notes: string) => void;
-  sourceType: MaterialSource;
+  sourceType: StudySetSource;
   pdfData: ExtractedPdf | null;
   pdfStudyMode: PdfStudyMode;
   setPdfStudyMode: (mode: PdfStudyMode) => void;
@@ -199,6 +199,12 @@ export function InputScreen({
           <span className="browse-label">{pdfState === "idle" ? "Browse files" : "Please wait"}</span>
         </button>
 
+        <div className="lecture-entry">
+          <span className="lecture-entry-icon" aria-hidden="true">●</span>
+          <span><b>Record a lecture</b><small>Capture up to 90 minutes and get an editable transcript</small></span>
+          <Link className="secondary-button link-button" href="/lecture/new">Record Lecture</Link>
+        </div>
+
         {pdfData && (
           <div className="pdf-info" aria-label="Uploaded PDF information">
             <div className="pdf-info-heading">
@@ -327,7 +333,7 @@ export function InputScreen({
 
       <section className="trust-row" aria-label="Product benefits">
         <span><i>⚡</i><b>Instant generation</b><small>Ready in seconds</small></span>
-        <span><i>◎</i><b>Privacy first</b><small>Nothing is saved</small></span>
+        <span><i>◎</i><b>Privacy first</b><small>You control what gets saved</small></span>
         <span><i>✦</i><b>Built for focus</b><small>No clutter, just learning</small></span>
       </section>
     </>

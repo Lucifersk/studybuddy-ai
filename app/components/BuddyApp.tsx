@@ -5,7 +5,7 @@ import type { ChatGPTUser } from "../chatgpt-auth";
 import type { SaveStudySetInput, StudySourceInput } from "../services/studyPersistence";
 import type { UsageSummary } from "../services/usageTypes";
 import { saveQuizAttemptRequest, saveStudySetRequest } from "../services/studyPersistenceClient";
-import type { ExtractedPdf, Flashcard, GenerationResult, GenerationSettings, MaterialSource, PageRange, PdfProcessingProgress, PdfStudyMode, QuizQuestion, StudyMode } from "../types";
+import type { ExtractedPdf, Flashcard, GenerationResult, GenerationSettings, PageRange, PdfProcessingProgress, PdfStudyMode, QuizQuestion, StudyMode, StudySetSource } from "../types";
 import { GenerationRequestError, cancelGenerationRequest, completeGenerationRequest, generateStudyMaterial, loadUsageSummary } from "../utils/aiClient";
 import { mergeFlashcardGroups, mergeQuizGroups } from "../utils/deduplicateQuestions";
 import { chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
@@ -29,7 +29,7 @@ type StudySessionSnapshot = {
   version: 1;
   screen: Exclude<Screen, "loading">;
   notes: string;
-  sourceType: MaterialSource;
+  sourceType: StudySetSource;
   pdfData: ExtractedPdf | null;
   pdfStudyMode: PdfStudyMode;
   pageRange: PageRange;
@@ -58,7 +58,7 @@ function stableTextHash(value: string) {
   return (hash >>> 0).toString(36);
 }
 
-function defaultStudySetTitle(sourceType: MaterialSource, pdf: ExtractedPdf | null, notes: string) {
+function defaultStudySetTitle(sourceType: StudySetSource, pdf: ExtractedPdf | null, notes: string) {
   if (sourceType === "pdf" && pdf?.fileName) {
     return pdf.fileName.replace(/\.pdf$/i, "").trim().slice(0, 120) || "PDF Study Set";
   }
@@ -93,7 +93,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const [screen, setScreen] = useState<Screen>("input");
   const [inputKey, setInputKey] = useState(0);
   const [notes, setNotes] = useState("");
-  const [sourceType, setSourceType] = useState<MaterialSource>("manual");
+  const [sourceType, setSourceType] = useState<StudySetSource>("manual");
   const [pdfData, setPdfData] = useState<ExtractedPdf | null>(null);
   const [pdfStudyMode, setPdfStudyMode] = useState<PdfStudyMode>("complete");
   const [pageRange, setPageRange] = useState<PageRange>({ start: 1, end: 1 });
@@ -500,6 +500,18 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       .catch(() => setAttemptPersistence({ state: "error", message: "Your score is available, but we couldn't save this attempt." }));
   }
 
+  function startAdaptivePractice() {
+    if (!quiz.length) return;
+    if (!user) {
+      window.sessionStorage.setItem("buddy-ai:adaptive-guest", JSON.stringify({ title: studySetTitle || defaultStudySetTitle(sourceType, pdfData, notes), quiz, difficulty: generationSettings.difficulty }));
+      window.location.assign("/adaptive?scope=study_set");
+      return;
+    }
+    void ensureStudySetSaved("quiz")
+      .then((studySetId) => window.location.assign(`/adaptive?scope=study_set&studySet=${encodeURIComponent(studySetId)}`))
+      .catch(() => undefined);
+  }
+
   const currentSavePanel = (contentType: StudyMode) => (
     <SaveStudySetPanel
       isAuthenticated={Boolean(user)}
@@ -551,6 +563,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       {screen === "flashcards" && <FlashcardScreen cards={flashcards} onStartOver={resetSession} savePanel={currentSavePanel("flashcards")} />}
       {screen === "quiz" && <QuizScreen key={attempt} questions={quiz} onComplete={handleQuizComplete} onStartOver={resetSession} savePanel={currentSavePanel("quiz")} />}
       {screen === "results" && <ResultsScreen questions={quiz} answers={answers} onRetry={() => { setAttempt((value) => value + 1); attemptKey.current = freshKey(); quizSubmissionStarted.current = false; setAttemptPersistence({ state: "idle", message: "" }); setScreen("quiz"); }} onNewNotes={resetSession} persistenceMessage={attemptPersistence.message} persistenceWarning={attemptPersistence.state === "error"} />}
+      {(screen === "quiz" || screen === "results") && quiz.length > 0 && <div className="adaptive-inline-cta"><span aria-hidden="true">✦</span><div><b>Want questions that adjust as you answer?</b><p>Adaptive Practice changes difficulty after clear answer streaks.</p></div><button type="button" className="secondary-button" onClick={startAdaptivePractice}>Start Adaptive Practice</button></div>}
 
       {screen !== "input" && screen !== "loading" && (
         <p className="generation-source">{source === "ai" ? "✦ Generated with AI" : "✦ Smart study mode"} · {user ? (savedStudySetId ? "Saved securely" : "Not saved yet") : "Session only"}</p>

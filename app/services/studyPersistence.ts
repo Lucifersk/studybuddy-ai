@@ -1,7 +1,9 @@
-import type { Flashcard, FlashcardReviewState, GenerationSettings, MaterialSource, PdfExtractionMethod, PdfStudyMode, QuizQuestion, ReviewRating, ReviewStatus } from "../types";
+import type { Flashcard, FlashcardReviewState, GenerationSettings, PdfExtractionMethod, PdfStudyMode, QuizQuestion, ReviewRating, ReviewStatus, StudySetSource } from "../types";
 import type { DashboardData, ReviewFlashcard, ReviewSession, SavedQuizAttempt } from "./dashboardTypes";
+import type { LectureStudyFocus } from "./lectureStudyTypes.ts";
 import { createDefaultGenerationSettings, parseStoredGenerationSettings } from "../utils/generationSettings.ts";
 import { calculateNextReview, DAILY_NEW_CARD_LIMIT, localDayBounds, REVIEW_SESSION_LIMIT } from "../utils/spacedRepetition.ts";
+import { transcriptFingerprint } from "../utils/lectureChapters.ts";
 
 export type D1PreparedStatementLike = {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -17,7 +19,7 @@ export type D1DatabaseLike = {
 
 export type StudySourceInput = {
   title: string;
-  sourceType: MaterialSource;
+  sourceType: StudySetSource;
   sourceText: string;
   sourceFileName: string | null;
   sourcePageCount: number | null;
@@ -27,6 +29,9 @@ export type StudySourceInput = {
   selectedPageStart: number | null;
   selectedPageEnd: number | null;
   studiedWordCount: number;
+  lectureId?: string | null;
+  sourceChapterId?: string | null;
+  lectureFocus?: LectureStudyFocus;
 };
 
 export type SaveStudySetInput = StudySourceInput & {
@@ -48,7 +53,7 @@ type StudySetRow = {
   id: string;
   user_id: string;
   title: string;
-  source_type: MaterialSource;
+  source_type: StudySetSource;
   source_text: string;
   source_file_name: string | null;
   source_page_count: number | null;
@@ -62,6 +67,9 @@ type StudySetRow = {
   created_at: number;
   updated_at: number;
 };
+
+type LectureStudyLinkRow = { lecture_id: string; study_set_id: string; user_id: string; focus: LectureStudyFocus; created_at: number; updated_at: number };
+type ChapterStudyLinkRow = { chapter_id: string; lecture_id: string; study_set_id: string; user_id: string; focus: LectureStudyFocus; created_at: number; updated_at: number };
 
 type QuizRow = {
   id: string;
@@ -84,7 +92,7 @@ type AttemptRow = {
 type DashboardStudySetRow = {
   id: string;
   title: string;
-  source_type: MaterialSource;
+  source_type: Exclude<StudySetSource, "lecture">;
   source_file_name: string | null;
   flashcard_count: number;
   quiz_question_count: number;
@@ -221,7 +229,7 @@ function parseQuiz(value: unknown): QuizQuestion[] {
 export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
   const row = objectValue(value);
   const sourceType = row.sourceType;
-  if (sourceType !== "manual" && sourceType !== "pdf") {
+  if (sourceType !== "manual" && sourceType !== "pdf" && sourceType !== "lecture") {
     throw new StudyPersistenceError("Source type is invalid.", 400);
   }
   const contentType = row.contentType;
@@ -260,10 +268,13 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     flashcards: contentType === "flashcards" ? parseFlashcards(row.flashcards) : [],
     quiz: contentType === "quiz" ? parseQuiz(row.quiz) : [],
     generationSettings,
+    lectureId: identifier(row.lectureId, "Lecture", true),
+    sourceChapterId: identifier(row.sourceChapterId, "Lecture chapter", true),
+    lectureFocus: row.lectureFocus === "key-concepts" || row.lectureFocus === "exam-focus" || row.lectureFocus === "definitions" || row.lectureFocus === "difficult-concepts" ? row.lectureFocus : "balanced",
   };
 
-  if (sourceType === "manual" && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd || parsed.extractionMethod)) {
-    throw new StudyPersistenceError("Manual notes cannot include PDF metadata.", 400);
+  if ((sourceType === "manual" || sourceType === "lecture") && (parsed.sourceFileName || parsed.sourcePageCount || parsed.pdfStudyMode || parsed.selectedPageStart || parsed.selectedPageEnd || parsed.extractionMethod)) {
+    throw new StudyPersistenceError("This source cannot include PDF metadata.", 400);
   }
   if (sourceType === "pdf" && (!parsed.sourceFileName || !parsed.sourcePageCount || !parsed.pdfStudyMode || !parsed.extractionMethod)) {
     throw new StudyPersistenceError("PDF metadata is incomplete.", 400);
@@ -275,6 +286,9 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
   } else if (parsed.selectedPageStart || parsed.selectedPageEnd) {
     throw new StudyPersistenceError("Page range is only valid for selected-page PDF study.", 400);
   }
+  if (sourceType === "lecture" && !parsed.lectureId) throw new StudyPersistenceError("Lecture source is incomplete.", 400);
+  if (sourceType !== "lecture" && parsed.lectureId) throw new StudyPersistenceError("Lecture metadata is invalid for this source.", 400);
+  if (sourceType !== "lecture" && parsed.sourceChapterId) throw new StudyPersistenceError("Lecture chapter metadata is invalid for this source.", 400);
   return parsed;
 }
 
@@ -298,6 +312,14 @@ async function ownedStudySet(db: D1DatabaseLike, userId: string, id: string): Pr
 
 async function studySetBySaveKey(db: D1DatabaseLike, userId: string, key: string): Promise<{ id: string; updated_at: number } | null> {
   return db.prepare("SELECT id, updated_at FROM study_sets WHERE user_id = ? AND client_save_key = ? LIMIT 1").bind(userId, key).first<{ id: string; updated_at: number }>();
+}
+
+async function linkedLectureStudySet(db: D1DatabaseLike, userId: string, lectureId: string) {
+  return db.prepare("SELECT lecture_id, study_set_id, user_id, focus, created_at, updated_at FROM lecture_study_sets WHERE lecture_id = ? AND user_id = ? LIMIT 1").bind(lectureId, userId).first<LectureStudyLinkRow>();
+}
+
+async function linkedChapterStudySet(db: D1DatabaseLike, userId: string, chapterId: string) {
+  return db.prepare("SELECT chapter_id, lecture_id, study_set_id, user_id, focus, created_at, updated_at FROM chapter_study_sets WHERE chapter_id = ? AND user_id = ? LIMIT 1").bind(chapterId, userId).first<ChapterStudyLinkRow>();
 }
 
 function sourceValues(input: SaveStudySetInput): unknown[] {
@@ -339,6 +361,23 @@ function contentStatements(db: D1DatabaseLike, input: SaveStudySetInput, studySe
 export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput: unknown) {
   const input = parseSaveStudySetInput(rawInput);
   let studySetId = input.studySetId;
+  let lectureLink: LectureStudyLinkRow | null = null;
+  let chapterLink: ChapterStudyLinkRow | null = null;
+  if (input.sourceType === "lecture" && input.lectureId) {
+    const lecture = await db.prepare("SELECT id FROM lectures WHERE id = ? AND user_id = ? LIMIT 1").bind(input.lectureId, userId).first<{ id: string }>();
+    if (!lecture) throw new StudyPersistenceError("Lecture not found.", 404);
+    if (input.sourceChapterId) {
+      const chapter = await db.prepare("SELECT id FROM lecture_chapters WHERE id = ? AND lecture_id = ? AND user_id = ? LIMIT 1").bind(input.sourceChapterId, input.lectureId, userId).first<{ id: string }>();
+      if (!chapter) throw new StudyPersistenceError("Chapter not found.", 404);
+      chapterLink = await linkedChapterStudySet(db, userId, input.sourceChapterId);
+      if (chapterLink && studySetId && chapterLink.study_set_id !== studySetId) throw new StudyPersistenceError("Chapter study set does not match.", 409);
+      if (chapterLink) studySetId = chapterLink.study_set_id;
+    } else {
+      lectureLink = await linkedLectureStudySet(db, userId, input.lectureId);
+      if (lectureLink && studySetId && lectureLink.study_set_id !== studySetId) throw new StudyPersistenceError("Lecture study set does not match.", 409);
+      if (lectureLink) studySetId = lectureLink.study_set_id;
+    }
+  }
   if (studySetId) {
     await ownedStudySet(db, userId, studySetId);
   } else {
@@ -353,6 +392,8 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
         .bind(...sourceValues(input), now, studySetId, userId),
       ...contentStatements(db, input, studySetId, userId, now, true),
     ];
+    if (input.sourceType === "lecture" && input.lectureId && input.sourceChapterId) statements.push(db.prepare("UPDATE chapter_study_sets SET focus = ?, updated_at = ? WHERE chapter_id = ? AND study_set_id = ? AND user_id = ?").bind(input.lectureFocus || "balanced", now, input.sourceChapterId, studySetId, userId));
+    else if (input.sourceType === "lecture" && input.lectureId) statements.push(db.prepare("UPDATE lecture_study_sets SET focus = ?, updated_at = ? WHERE lecture_id = ? AND study_set_id = ? AND user_id = ?").bind(input.lectureFocus || "balanced", now, input.lectureId, studySetId, userId));
     await db.batch(statements);
     return { studySetId, savedAt: now, duplicate: false };
   }
@@ -360,14 +401,96 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   studySetId = crypto.randomUUID();
   const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, extraction_method, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
+  const link = input.sourceType === "lecture" && input.lectureId && input.sourceChapterId
+    ? db.prepare("INSERT INTO chapter_study_sets (chapter_id, study_set_id, lecture_id, user_id, focus, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(input.sourceChapterId, studySetId, input.lectureId, userId, input.lectureFocus || "balanced", now, now)
+    : input.sourceType === "lecture" && input.lectureId
+      ? db.prepare("INSERT INTO lecture_study_sets (lecture_id, study_set_id, user_id, focus, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").bind(input.lectureId, studySetId, userId, input.lectureFocus || "balanced", now, now)
+      : null;
   try {
-    await db.batch([insert, ...contentStatements(db, input, studySetId, userId, now, false)]);
+    await db.batch([insert, ...contentStatements(db, input, studySetId, userId, now, false), ...(link ? [link] : [])]);
     return { studySetId, savedAt: now, duplicate: false };
   } catch (error) {
     const existing = await studySetBySaveKey(db, userId, input.clientSaveKey);
     if (existing) return { studySetId: existing.id, savedAt: now, duplicate: true };
     throw error;
   }
+}
+
+export async function saveLectureStudyContent(db: D1DatabaseLike, userId: string, lectureId: string, rawInput: unknown) {
+  if (!ID_PATTERN.test(lectureId)) throw new StudyPersistenceError("Lecture not found.", 404);
+  const lecture = await db.prepare("SELECT id, title, edited_transcript, raw_transcript, word_count FROM lectures WHERE id = ? AND user_id = ? LIMIT 1").bind(lectureId, userId).first<{ id: string; title: string; edited_transcript: string; raw_transcript: string; word_count: number }>();
+  if (!lecture) throw new StudyPersistenceError("Lecture not found.", 404);
+  const input = objectValue(rawInput);
+  const contentType = input.contentType;
+  if (contentType !== "flashcards" && contentType !== "quiz") throw new StudyPersistenceError("Study content type is invalid.", 400);
+  const focus = input.focus === "key-concepts" || input.focus === "exam-focus" || input.focus === "definitions" || input.focus === "difficult-concepts" ? input.focus : "balanced";
+  const link = await linkedLectureStudySet(db, userId, lectureId);
+  if (link) {
+    const counts = await db.prepare(`SELECT
+      (SELECT COUNT(*) FROM flashcards WHERE study_set_id = ?) AS flashcard_count,
+      (SELECT COALESCE(SUM(rs.total_reviews), 0) FROM flashcard_review_states rs INNER JOIN flashcards f ON f.id = rs.flashcard_id WHERE f.study_set_id = ? AND rs.user_id = ?) AS reviewed_count,
+      (SELECT COUNT(*) FROM quiz_questions WHERE study_set_id = ?) AS quiz_count,
+      (SELECT COUNT(*) FROM quiz_attempts WHERE study_set_id = ? AND user_id = ?) AS attempt_count`)
+      .bind(link.study_set_id, link.study_set_id, userId, link.study_set_id, link.study_set_id, userId).first<{ flashcard_count: number; reviewed_count: number; quiz_count: number; attempt_count: number }>();
+    const replacing = contentType === "flashcards" ? Number(counts?.flashcard_count || 0) > 0 : Number(counts?.quiz_count || 0) > 0;
+    if (replacing && input.replaceConfirmed !== true) {
+      const history = contentType === "flashcards" && Number(counts?.reviewed_count || 0) > 0 ? " Review progress will reset." : contentType === "quiz" && Number(counts?.attempt_count || 0) > 0 ? " Existing quiz history may be reset." : "";
+      throw new StudyPersistenceError(`Confirm before replacing existing lecture ${contentType}.${history}`, 409);
+    }
+    if (contentType === "quiz" && Number(counts?.attempt_count || 0) > 0 && input.replaceConfirmed === true) {
+      await db.prepare("DELETE FROM quiz_attempts WHERE study_set_id = ? AND user_id = ?").bind(link.study_set_id, userId).run();
+    }
+  }
+  const transcript = (lecture.edited_transcript || lecture.raw_transcript).trim();
+  const saved = await saveStudySet(db, userId, {
+    clientSaveKey: typeof input.clientSaveKey === "string" ? input.clientSaveKey : crypto.randomUUID(),
+    studySetId: link?.study_set_id || null, title: lecture.title, sourceType: "lecture", sourceText: transcript,
+    sourceFileName: null, sourcePageCount: null, sourceWordCount: Number(lecture.word_count), extractionMethod: null,
+    pdfStudyMode: null, selectedPageStart: null, selectedPageEnd: null, studiedWordCount: transcript.split(/\s+/).filter(Boolean).length,
+    lectureId, lectureFocus: focus, contentType, flashcards: contentType === "flashcards" ? input.flashcards : [], quiz: contentType === "quiz" ? input.quiz : [], generationSettings: input.generationSettings,
+  });
+  return { ...saved, studySet: await getStudySet(db, userId, saved.studySetId) };
+}
+
+export async function saveLectureChapterStudyContent(db: D1DatabaseLike, userId: string, lectureId: string, chapterId: string, rawInput: unknown) {
+  if (!ID_PATTERN.test(lectureId) || !ID_PATTERN.test(chapterId)) throw new StudyPersistenceError("Chapter not found.", 404);
+  const source = await db.prepare(`SELECT l.title AS lecture_title, l.edited_transcript, l.raw_transcript, c.title AS chapter_title, c.start_text_offset, c.end_text_offset, v.source_transcript_hash
+    FROM lecture_chapters c INNER JOIN lectures l ON l.id = c.lecture_id AND l.user_id = c.user_id
+    INNER JOIN lecture_chapter_versions v ON v.lecture_id = c.lecture_id AND v.user_id = c.user_id
+    WHERE c.id = ? AND c.lecture_id = ? AND c.user_id = ? LIMIT 1`).bind(chapterId, lectureId, userId).first<{ lecture_title: string; edited_transcript: string; raw_transcript: string; chapter_title: string; start_text_offset: number; end_text_offset: number; source_transcript_hash: string }>();
+  if (!source) throw new StudyPersistenceError("Chapter not found.", 404);
+  const transcript = (source.edited_transcript || source.raw_transcript).trim();
+  if (source.source_transcript_hash !== transcriptFingerprint(transcript)) throw new StudyPersistenceError("Update these chapters before saving study material because the transcript changed.", 409);
+  const chapterText = transcript.slice(source.start_text_offset, source.end_text_offset).trim();
+  if (!chapterText) throw new StudyPersistenceError("This chapter does not contain readable transcript text.", 400);
+  const input = objectValue(rawInput);
+  const contentType = input.contentType;
+  if (contentType !== "flashcards" && contentType !== "quiz") throw new StudyPersistenceError("Study content type is invalid.", 400);
+  const focus = input.focus === "key-concepts" || input.focus === "exam-focus" || input.focus === "definitions" || input.focus === "difficult-concepts" ? input.focus : "balanced";
+  const link = await linkedChapterStudySet(db, userId, chapterId);
+  if (link) {
+    const counts = await db.prepare(`SELECT
+      (SELECT COUNT(*) FROM flashcards WHERE study_set_id = ?) AS flashcard_count,
+      (SELECT COALESCE(SUM(rs.total_reviews), 0) FROM flashcard_review_states rs INNER JOIN flashcards f ON f.id = rs.flashcard_id WHERE f.study_set_id = ? AND rs.user_id = ?) AS reviewed_count,
+      (SELECT COUNT(*) FROM quiz_questions WHERE study_set_id = ?) AS quiz_count,
+      (SELECT COUNT(*) FROM quiz_attempts WHERE study_set_id = ? AND user_id = ?) AS attempt_count`)
+      .bind(link.study_set_id, link.study_set_id, userId, link.study_set_id, link.study_set_id, userId).first<{ flashcard_count: number; reviewed_count: number; quiz_count: number; attempt_count: number }>();
+    const replacing = contentType === "flashcards" ? Number(counts?.flashcard_count || 0) > 0 : Number(counts?.quiz_count || 0) > 0;
+    if (replacing && input.replaceConfirmed !== true) {
+      const history = contentType === "flashcards" && Number(counts?.reviewed_count || 0) > 0 ? " Review progress will reset." : contentType === "quiz" && Number(counts?.attempt_count || 0) > 0 ? " Existing quiz history may be reset." : "";
+      throw new StudyPersistenceError(`Confirm before replacing existing chapter ${contentType}.${history}`, 409);
+    }
+    if (contentType === "quiz" && Number(counts?.attempt_count || 0) > 0 && input.replaceConfirmed === true) await db.prepare("DELETE FROM quiz_attempts WHERE study_set_id = ? AND user_id = ?").bind(link.study_set_id, userId).run();
+  }
+  const wordCount = chapterText.split(/\s+/).filter(Boolean).length;
+  const saved = await saveStudySet(db, userId, {
+    clientSaveKey: typeof input.clientSaveKey === "string" ? input.clientSaveKey : crypto.randomUUID(), studySetId: link?.study_set_id || null,
+    title: `${source.lecture_title} — ${source.chapter_title}`.slice(0, 120), sourceType: "lecture", sourceText: chapterText,
+    sourceFileName: null, sourcePageCount: null, sourceWordCount: wordCount, extractionMethod: null, pdfStudyMode: null, selectedPageStart: null, selectedPageEnd: null,
+    studiedWordCount: wordCount, lectureId, sourceChapterId: chapterId, lectureFocus: focus, contentType,
+    flashcards: contentType === "flashcards" ? input.flashcards : [], quiz: contentType === "quiz" ? input.quiz : [], generationSettings: input.generationSettings,
+  });
+  return { ...saved, studySet: await getStudySet(db, userId, saved.studySetId) };
 }
 
 function parseOptions(raw: string): string[] {
@@ -405,19 +528,23 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
   if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
   const studySet = await ownedStudySet(db, userId, id);
   const now = Date.now();
-  const [cardsResult, quizResult, latestAttempt, reviewCounts] = await Promise.all([
+  const [cardsResult, quizResult, latestAttempt, reviewCounts, lectureLink, chapterLink, attemptCount] = await Promise.all([
     db.prepare("SELECT id, question, answer, position, created_at FROM flashcards WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<Record<string, unknown>>(),
     db.prepare("SELECT id, question, options_json, correct_index, position, created_at FROM quiz_questions WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<QuizRow>(),
     db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE study_set_id = ? AND user_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1").bind(id, userId).first<AttemptRow>(),
     db.prepare(`
       SELECT
         COALESCE(SUM(CASE WHEN rs.next_review_at IS NOT NULL AND rs.next_review_at <= ? THEN 1 ELSE 0 END), 0) AS due_count,
-        COALESCE(SUM(CASE WHEN rs.status = 'new' THEN 1 ELSE 0 END), 0) AS new_count
+        COALESCE(SUM(CASE WHEN rs.status = 'new' THEN 1 ELSE 0 END), 0) AS new_count,
+        COALESCE(SUM(rs.total_reviews), 0) AS total_reviewed
       FROM flashcard_review_states rs
       INNER JOIN flashcards f ON f.id = rs.flashcard_id
       INNER JOIN study_sets s ON s.id = f.study_set_id
       WHERE f.study_set_id = ? AND rs.user_id = ? AND s.user_id = ?
-    `).bind(now, id, userId, userId).first<{ due_count: number; new_count: number }>(),
+    `).bind(now, id, userId, userId).first<{ due_count: number; new_count: number; total_reviewed: number }>(),
+    db.prepare("SELECT lecture_id, focus FROM lecture_study_sets WHERE study_set_id = ? AND user_id = ? LIMIT 1").bind(id, userId).first<{ lecture_id: string; focus: LectureStudyFocus }>(),
+    db.prepare("SELECT lecture_id, chapter_id, focus FROM chapter_study_sets WHERE study_set_id = ? AND user_id = ? LIMIT 1").bind(id, userId).first<{ lecture_id: string; chapter_id: string; focus: LectureStudyFocus }>(),
+    db.prepare("SELECT COUNT(*) AS count FROM quiz_attempts WHERE study_set_id = ? AND user_id = ?").bind(id, userId).first<{ count: number }>(),
   ]);
   const availability = reviewAvailability(Number(reviewCounts?.due_count ?? 0), Number(reviewCounts?.new_count ?? 0));
   return {
@@ -435,6 +562,8 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       selectedPageEnd: studySet.selected_page_end,
       studiedWordCount: studySet.studied_word_count,
       generationSettings: parseGenerationSettingsJson(studySet.generation_settings_json),
+      lectureId: lectureLink?.lecture_id || chapterLink?.lecture_id || null,
+      sourceChapterId: chapterLink?.chapter_id || null,
       createdAt: new Date(studySet.created_at).toISOString(),
       updatedAt: new Date(studySet.updated_at).toISOString(),
     },
@@ -459,7 +588,9 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       dueCount: availability.dueCount,
       newCount: availability.newCount,
       readyCount: availability.sessionCardCount,
+      totalReviewed: Number(reviewCounts?.total_reviewed ?? 0),
     },
+    quizAttemptCount: Number(attemptCount?.count ?? 0),
   };
 }
 
@@ -490,7 +621,7 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
         ORDER BY a.completed_at DESC, a.id DESC
         LIMIT 1
       )
-      WHERE s.user_id = ?
+      WHERE s.user_id = ? AND s.source_type != 'lecture'
       ORDER BY s.updated_at DESC, s.id DESC
       LIMIT ?
     `).bind(now, userId, safeStudySetLimit).all<DashboardStudySetRow>(),
@@ -511,7 +642,7 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
     `).bind(userId, userId, safeAttemptLimit).all<DashboardAttemptRow>(),
     db.prepare(`
       SELECT
-        (SELECT COUNT(*) FROM study_sets s WHERE s.user_id = ?) AS total_study_sets,
+        (SELECT COUNT(*) FROM study_sets s WHERE s.user_id = ? AND s.source_type != 'lecture') AS total_study_sets,
         (SELECT COUNT(*) FROM quiz_attempts a WHERE a.user_id = ?) AS total_attempts,
         (SELECT ROUND(AVG(a.percentage)) FROM quiz_attempts a WHERE a.user_id = ?) AS average_score
     `).bind(userId, userId, userId).first<{ total_study_sets: number; total_attempts: number; average_score: number | null }>(),
@@ -539,6 +670,7 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
       updatedAt: new Date(set.updated_at).toISOString(),
       lastStudiedAt: new Date(set.last_studied_at).toISOString(),
     })),
+    lectures: [],
     recentAttempts: attempts.results.map((attempt) => ({
       id: attempt.id,
       studySetId: attempt.study_set_id,
@@ -550,6 +682,7 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
     })),
     progress: {
       totalStudySets: Number(progress?.total_study_sets ?? 0),
+      totalLectures: 0,
       totalAttempts: Number(progress?.total_attempts ?? 0),
       averageScore: progress?.average_score === null || progress?.average_score === undefined ? null : Number(progress.average_score),
     },
@@ -792,7 +925,10 @@ export async function renameStudySet(db: D1DatabaseLike, userId: string, id: str
 export async function deleteStudySet(db: D1DatabaseLike, userId: string, id: string) {
   if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
   await ownedStudySet(db, userId, id);
-  await db.prepare("DELETE FROM study_sets WHERE id = ? AND user_id = ?").bind(id, userId).run();
+  await db.batch([
+    db.prepare("UPDATE study_plan_tasks SET status = 'unavailable', updated_at = ? WHERE user_id = ? AND study_set_id = ? AND status = 'pending'").bind(Date.now(), userId, id),
+    db.prepare("DELETE FROM study_sets WHERE id = ? AND user_id = ?").bind(id, userId),
+  ]);
 }
 
 export async function saveQuizAttempt(db: D1DatabaseLike, userId: string, rawInput: unknown) {

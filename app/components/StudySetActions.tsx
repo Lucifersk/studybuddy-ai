@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { deleteStudySetRequest, PersistenceRequestError, renameStudySetRequest } from "../services/studyPersistenceClient";
+import { deleteLectureRequest, updateLectureRequest } from "../services/lectureClient";
 
 type Props = {
   studySetId: string;
@@ -10,11 +11,12 @@ type Props = {
   onRenamed: (title: string, updatedAt: string) => void;
   onDeleted: () => void;
   variant?: "menu" | "buttons";
+  resourceType?: "study-set" | "lecture";
 };
 
 const TITLE_LIMIT = 100;
 
-export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDeleted, variant = "menu" }: Props) {
+export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDeleted, variant = "menu", resourceType = "study-set" }: Props) {
   const [dialog, setDialog] = useState<"rename" | "delete" | null>(null);
   const [draft, setDraft] = useState(title);
   const [busy, setBusy] = useState(false);
@@ -56,7 +58,7 @@ export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDe
     if (clean === title) { close(); return; }
     setBusy(true); setError("");
     try {
-      const saved = await renameStudySetRequest(studySetId, clean);
+      const saved = resourceType === "lecture" ? await updateLectureRequest(studySetId, { title: clean }) : await renameStudySetRequest(studySetId, clean);
       onRenamed(saved.title, new Date(saved.updatedAt).toISOString());
       setDialog(null);
       window.setTimeout(() => triggerRef.current?.focus(), 0);
@@ -69,7 +71,7 @@ export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDe
   async function remove() {
     setBusy(true); setError("");
     try {
-      await deleteStudySetRequest(studySetId);
+      if (resourceType === "lecture") await deleteLectureRequest(studySetId); else await deleteStudySetRequest(studySetId);
       setDialog(null);
       onDeleted();
     } catch (caught) {
@@ -107,9 +109,9 @@ export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDe
         {dialog === "rename" ? (
           <form onSubmit={(event) => { event.preventDefault(); void rename(); }}>
             <span className="dialog-icon rename" aria-hidden="true">Aa</span>
-            <h2 id={titleId}>Rename study set</h2>
+            <h2 id={titleId}>Rename {resourceType === "lecture" ? "lecture" : "study set"}</h2>
             <p id={descriptionId}>Choose a clear name you’ll recognize later.</p>
-            <label className="rename-field"><span>Study-set title</span><input ref={inputRef} value={draft} maxLength={TITLE_LIMIT} disabled={busy} onChange={(event) => { setDraft(event.target.value); setError(""); }} /><small>{draft.length} / {TITLE_LIMIT}</small></label>
+            <label className="rename-field"><span>{resourceType === "lecture" ? "Lecture" : "Study-set"} title</span><input ref={inputRef} value={draft} maxLength={TITLE_LIMIT} disabled={busy} onChange={(event) => { setDraft(event.target.value); setError(""); }} /><small>{draft.length} / {TITLE_LIMIT}</small></label>
             {error && <p className="dialog-error" role="alert">{error}</p>}
             <div className="dialog-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save name"}</button></div>
           </form>
@@ -117,7 +119,7 @@ export function StudySetActions({ studySetId, title, signInPath, onRenamed, onDe
           <form onSubmit={(event) => { event.preventDefault(); void remove(); }}>
             <span className="dialog-icon delete" aria-hidden="true">!</span>
             <h2 id={titleId}>Delete “{title}”?</h2>
-            <p id={descriptionId}>This permanently removes its saved flashcards, quiz, and complete study history. This action cannot be undone.</p>
+            <p id={descriptionId}>{resourceType === "lecture" ? "This permanently removes the saved transcript." : "This permanently removes its saved flashcards, quiz, and complete study history."} This action cannot be undone.</p>
             {error && <p className="dialog-error" role="alert">{error}</p>}
             <div className="dialog-actions"><button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button><button type="submit" className="danger-button" disabled={busy}>{busy ? "Deleting…" : "Delete permanently"}</button></div>
           </form>

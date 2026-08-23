@@ -1,5 +1,7 @@
 export type StudyMode = "flashcards" | "quiz";
-export type MaterialSource = "manual" | "pdf";
+export type StudySetSource = "manual" | "pdf" | "lecture";
+export type MaterialSource = StudySetSource | "lecture";
+export type LectureRecordingState = "idle" | "requesting" | "recording" | "paused" | "processing" | "transcribing" | "complete" | "error";
 export type PdfStudyMode = "complete" | "selected" | "first-2000";
 export type PdfExtractionMethod = "digital" | "ocr" | "hybrid";
 export type PdfPageExtractionMethod = "digital" | "ocr" | "none";

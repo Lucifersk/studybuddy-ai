@@ -12,7 +12,7 @@ import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
 import { StudySetActions } from "./StudySetActions";
 
-type Props = { studySetId: string; initialAttemptId: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
+type Props = { studySetId: string; initialAttemptId: string | null; planTaskId?: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
 type Screen = "detail" | "flashcards" | "quiz" | "results";
 
 function displayDate(value: string) {
@@ -30,10 +30,10 @@ function extractionLabel(method: SavedStudySet["studySet"]["extractionMethod"]) 
   return method === "digital" ? "Digital PDF text" : null;
 }
 
-export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPath, signOutPath }: Props) {
+export function SavedStudySetApp({ studySetId, initialAttemptId, planTaskId = null, user, signInPath, signOutPath }: Props) {
   const [studySet, setStudySet] = useState<SavedStudySet | null>(null);
   const [history, setHistory] = useState<SavedQuizAttempt | null>(null);
-  const [screen, setScreen] = useState<Screen>(initialAttemptId ? "results" : "detail");
+  const [screen, setScreen] = useState<Screen>(initialAttemptId ? "results" : planTaskId ? "quiz" : "detail");
   const [answers, setAnswers] = useState<number[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -84,7 +84,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
     if (submitted.current) return;
     submitted.current = true;
     setAnswers(nextAnswers); setScreen("results"); setAttemptWarning(false); setAttemptMessage("Saving your quiz attempt…");
-    void saveQuizAttemptRequest({ studySetId, clientAttemptKey: crypto.randomUUID(), answers: nextAnswers })
+    void saveQuizAttemptRequest({ studySetId, clientAttemptKey: crypto.randomUUID(), answers: nextAnswers, planTaskId })
       .then(() => setAttemptMessage("Quiz attempt saved. Your dashboard is up to date."))
       .catch(() => { setAttemptWarning(true); setAttemptMessage("Your result is available, but we couldn't save this attempt."); });
   }
@@ -111,7 +111,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
         <section className="saved-detail">
           <a className="back-link" href="/dashboard">← Dashboard</a>
           <div className="saved-detail-card">
-            <div className="saved-detail-heading"><span className={`source-icon ${studySet.studySet.sourceType}`} aria-hidden="true">{studySet.studySet.sourceType === "pdf" ? "PDF" : "Aa"}</span><div><span className="step-label">Saved study set</span><h1>{studySet.studySet.title}</h1><p>{studySet.studySet.sourceType === "pdf" ? studySet.studySet.sourceFileName || "PDF material" : "Pasted notes"} · Saved {displayDate(studySet.studySet.createdAt)}</p></div></div>
+            <div className="saved-detail-heading"><span className={`source-icon ${studySet.studySet.sourceType}`} aria-hidden="true">{studySet.studySet.sourceType === "pdf" ? "PDF" : studySet.studySet.sourceType === "lecture" ? "●" : "Aa"}</span><div><span className="step-label">Saved study set</span><h1>{studySet.studySet.title}</h1><p>{studySet.studySet.sourceType === "pdf" ? studySet.studySet.sourceFileName || "PDF material" : studySet.studySet.sourceType === "lecture" ? studySet.studySet.sourceChapterId ? "Lecture chapter" : "Lecture transcript" : "Pasted notes"} · Saved {displayDate(studySet.studySet.createdAt)}</p></div></div>
             <div className="saved-stats"><span><b>{studySet.flashcards.length}</b> Flashcards</span><span><b>{studySet.quiz.length}</b> Quiz questions</span><span><b>{studySet.latestAttempt ? `${studySet.latestAttempt.percentage}%` : "—"}</b> Latest score</span></div>
             {(studySet.studySet.generationSettings || extractionLabel(studySet.studySet.extractionMethod)) && <div className="generation-metadata" aria-label="Study set metadata">{extractionLabel(studySet.studySet.extractionMethod) && <span>{extractionLabel(studySet.studySet.extractionMethod)}</span>}{studySet.studySet.generationSettings && <><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></>}</div>}
             {studySet.studySet.sourceText && <div className="source-preview"><small>Source preview</small><p>{sourcePreview(studySet.studySet.sourceText)}</p></div>}
@@ -119,6 +119,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
               {studySet.review.readyCount > 0 ? <a className="primary-button link-button" href={`/review?studySet=${encodeURIComponent(studySetId)}`}>Review Due Cards ({studySet.review.readyCount}) <span>→</span></a> : <button className="primary-button" disabled>No cards due right now</button>}
               <button className="secondary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Study All Flashcards</button>
               <button className="secondary-button" disabled={!studySet.quiz.length} onClick={retryQuiz}>Take quiz</button>
+              <a className="secondary-button link-button" href={`/adaptive?scope=study_set&studySet=${encodeURIComponent(studySetId)}`}>Adaptive Practice</a>
               <FlashcardExportMenu title={studySet.studySet.title} flashcards={studySet.flashcards} />
               {studySet.latestAttempt && <a className="text-link" href={`/study/${encodeURIComponent(studySetId)}?attempt=${encodeURIComponent(studySet.latestAttempt.id)}`}>View latest result</a>}
             </div>
@@ -129,7 +130,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
 
       {!loading && !error && screen === "flashcards" && studySet && <FlashcardScreen cards={studySet.flashcards} onStartOver={backToSet} startOverLabel="Back to set" />}
       {!loading && !error && screen === "quiz" && studySet && <QuizScreen key={quizRun} questions={studySet.quiz} onComplete={completeQuiz} onStartOver={backToSet} startOverLabel="Back to set" />}
-      {!loading && !error && screen === "results" && resultQuestions.length > 0 && <ResultsScreen questions={resultQuestions} answers={answers} onRetry={retryQuiz} onNewNotes={() => window.location.assign("/?new=1")} onBackToSet={backToSet} persistenceMessage={history ? `Completed ${displayDate(history.attempt.completedAt)} · ${history.attempt.score} of ${history.attempt.totalQuestions} correct` : attemptMessage} persistenceWarning={attemptWarning} />}
+      {!loading && !error && screen === "results" && resultQuestions.length > 0 && <ResultsScreen questions={resultQuestions} answers={answers} onRetry={retryQuiz} onNewNotes={() => window.location.assign(studySet?.studySet.lectureId ? `/lecture/${encodeURIComponent(studySet.studySet.lectureId)}` : "/?new=1")} onBackToSet={backToSet} persistenceMessage={history ? `Completed ${displayDate(history.attempt.completedAt)} · ${history.attempt.score} of ${history.attempt.totalQuestions} correct` : attemptMessage} persistenceWarning={attemptWarning} />}
     </main>
   );
 }

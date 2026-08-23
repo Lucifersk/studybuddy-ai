@@ -17,10 +17,11 @@ import {
 type Props = {
   settings: GenerationSettings;
   isLargePdf: boolean;
+  largeContentKind?: "PDF" | "lecture";
   onChange: (settings: GenerationSettings) => void;
 };
 
-export function GenerationControls({ settings, isLargePdf, onChange }: Props) {
+export function GenerationControls({ settings, isLargePdf, largeContentKind = "PDF", onChange }: Props) {
   const flashcardCounts = isLargePdf ? LARGE_PDF_FLASHCARD_COUNTS : FLASHCARD_COUNTS;
   const quizCounts = isLargePdf ? LARGE_PDF_QUIZ_COUNTS : QUIZ_COUNTS;
   const customSubjectError = generationSettingsError(settings);
@@ -82,7 +83,7 @@ export function GenerationControls({ settings, isLargePdf, onChange }: Props) {
         </label>
       </div>
       {customSubjectError && <p className="settings-error" id="custom-subject-error" role="alert">{customSubjectError}</p>}
-      {isLargePdf && <p className="generation-help">The total you choose is shared across PDF sections, not repeated for every section.</p>}
+      {isLargePdf && <p className="generation-help">The total you choose is shared across {largeContentKind} sections, not repeated for every section.</p>}
     </details>
   );
 }

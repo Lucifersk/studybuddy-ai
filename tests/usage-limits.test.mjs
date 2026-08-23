@@ -62,6 +62,7 @@ const MIGRATIONS = [
   "0003_equal_captain_marvel.sql",
   "0004_amused_the_leader.sql",
   "0005_brave_morph.sql",
+  "0006_safe_titania.sql",
 ];
 
 async function createDatabase() {
@@ -95,9 +96,9 @@ async function successfulAiGeneration(db, actor, id, now, overrides = {}) {
 
 test("central plan limits and UTC calendar reset are stable", () => {
   assert.deepEqual(PLAN_LIMITS, {
-    guest: { aiGenerationsPerDay: 3 },
-    free: { aiGenerationsPerDay: 10 },
-    pro: { aiGenerationsPerDay: 100 },
+    guest: { aiGenerationsPerDay: 3, transcriptionsPerDay: 1, lectureChatMessagesPerDay: 5 },
+    free: { aiGenerationsPerDay: 10, transcriptionsPerDay: 3, lectureChatMessagesPerDay: 20 },
+    pro: { aiGenerationsPerDay: 100, transcriptionsPerDay: 20, lectureChatMessagesPerDay: 200 },
   });
   assert.equal(utcUsageDate(Date.UTC(2026, 7, 23, 23, 59, 59)), "2026-08-23");
   assert.equal(utcUsageDate(Date.UTC(2026, 7, 24, 0, 0, 0)), "2026-08-24");
@@ -163,6 +164,22 @@ test("a large PDF uses multiple internal chunks but one user quota unit", async 
   assert.equal(summary.remaining, 9);
   const event = db.sqlite.prepare("SELECT chunk_count, internal_ai_requests, page_count, source_type FROM usage_events").get();
   assert.deepEqual({ ...event }, { chunk_count: 8, internal_ai_requests: 8, page_count: 72, source_type: "ocr" });
+});
+
+test("multi-stage lecture chapter detection consumes one user generation", async () => {
+  const db = await createDatabase();
+  const actor = actorForUser("lecture-chapter-user", "free");
+  const now = Date.UTC(2026, 7, 23, 10, 30);
+  const base = metadata("request_lecture_chapters", { generationType: "lecture-chapters", sourceType: "lecture", chunkCount: 7 });
+  const request = await reserveGenerationRequest(db, actor, { ...base, chunkIndex: 0 }, now);
+  for (let index = 0; index < base.chunkCount; index += 1) {
+    const chunk = { ...base, chunkIndex: index };
+    await claimGenerationChunk(db, actor, chunk, now + index * 10 + 1);
+    await recordGenerationChunk(db, request.id, index, "ai", "test-chapter-model", now + index * 10 + 2);
+  }
+  await completeGenerationRequest(db, actor, base.generationRequestId, now + 100);
+  assert.equal((await getUsageSummary(db, actor, now + 101)).used, 1);
+  assert.deepEqual({ ...db.sqlite.prepare("SELECT generation_type, chunk_count, internal_ai_requests FROM usage_events").get() }, { generation_type: "lecture-chapters", chunk_count: 7, internal_ai_requests: 7 });
 });
 
 test("fallback success is logged but does not consume AI quota", async () => {

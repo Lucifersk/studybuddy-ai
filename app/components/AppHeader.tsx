@@ -6,7 +6,7 @@ type Props = {
   user: ChatGPTUser | null;
   signInPath: string;
   signOutPath: string;
-  active?: "home" | "dashboard";
+  active?: "home" | "dashboard" | "progress" | "plan";
   onBrandClick?: () => void;
   onNewStudy?: () => void;
   onNavigate?: () => void;
@@ -28,6 +28,8 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
         {user && (
           <div className="primary-links">
             <Link className={active === "dashboard" ? "active" : ""} href="/dashboard" onClick={onNavigate} aria-current={active === "dashboard" ? "page" : undefined}>Dashboard</Link>
+            <Link className={active === "progress" ? "active" : ""} href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</Link>
+            <Link className={active === "plan" ? "active" : ""} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</Link>
             <Link href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</Link>
           </div>
         )}

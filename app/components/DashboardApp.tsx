@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ChatGPTUser } from "../chatgpt-auth";
-import type { DashboardData, DashboardQuizAttempt, DashboardStudySet } from "../services/dashboardTypes";
+import type { DashboardData, DashboardLecture, DashboardQuizAttempt, DashboardStudySet } from "../services/dashboardTypes";
 import { loadDashboardRequest, PersistenceRequestError } from "../services/studyPersistenceClient";
 import { filterAndSortStudySets, type StudySetSort, type StudySetSourceFilter } from "../utils/studySetManagement";
 import { AppHeader } from "./AppHeader";
@@ -28,23 +28,24 @@ function firstName(user: ChatGPTUser) {
   return value.trim().split(/\s+/)[0];
 }
 
-function StudySetCard({ set, signInPath, onRenamed, onDeleted }: { set: DashboardStudySet; signInPath: string; onRenamed: (title: string, updatedAt: string) => void; onDeleted: () => void }) {
-  const readyCount = Math.min(50, set.reviewDueCount + Math.min(20, set.reviewNewCount));
+function StudySetCard({ set, signInPath, onRenamed, onDeleted }: { set: DashboardStudySet | DashboardLecture; signInPath: string; onRenamed: (title: string, updatedAt: string) => void; onDeleted: () => void }) {
+  const lecture = set.sourceType === "lecture";
+  const readyCount = lecture ? 0 : Math.min(50, set.reviewDueCount + Math.min(20, set.reviewNewCount));
   return (
     <article className="dashboard-set-card">
-      <div className={`source-icon ${set.sourceType}`} aria-hidden="true">{set.sourceType === "pdf" ? "PDF" : "Aa"}</div>
+      <div className={`source-icon ${set.sourceType}`} aria-hidden="true">{set.sourceType === "pdf" ? "PDF" : lecture ? "●" : "Aa"}</div>
       <div className="set-card-body">
-        <div className="set-card-heading"><h3>{set.title}</h3>{set.latestScore !== null && <span>{set.latestScore}% latest</span>}</div>
-        <p>{set.sourceType === "pdf" ? set.sourceFileName || "PDF material" : "Pasted notes"} · {friendlyDate(set.updatedAt)}</p>
+        <div className="set-card-heading"><h3>{set.title}</h3>{!lecture && set.latestScore !== null && <span>{set.latestScore}% latest</span>}</div>
+        <p>{set.sourceType === "pdf" ? set.sourceFileName || "PDF material" : lecture ? "Lecture" : "Pasted notes"} · {friendlyDate(set.updatedAt)}</p>
         <div className="set-counts">
-          <span>{set.flashcardCount} flashcard{set.flashcardCount === 1 ? "" : "s"}</span>
-          <span>{set.quizQuestionCount} quiz question{set.quizQuestionCount === 1 ? "" : "s"}</span>
+          {lecture ? <><span>✓ Transcript</span>{set.chapterCount > 0 && <span className="set-notes-ready">✓ {set.chapterCount} Chapters</span>}{set.hasAiNotes && <span className="set-notes-ready">✓ AI Notes</span>}{set.flashcardCount > 0 && <span className="set-notes-ready">✓ {set.flashcardCount} Flashcards</span>}{set.quizQuestionCount > 0 && <span className="set-notes-ready">✓ {set.quizQuestionCount} Quiz</span>}<span>{Math.max(1, Math.round(set.durationSeconds / 60))} min</span></> : <><span>{set.flashcardCount} flashcard{set.flashcardCount === 1 ? "" : "s"}</span><span>{set.quizQuestionCount} quiz question{set.quizQuestionCount === 1 ? "" : "s"}</span></>}
           {readyCount > 0 && <span className="set-review-count">{readyCount} ready to review</span>}
         </div>
       </div>
       <div className="set-card-actions">
-        <a className="open-set" href={`/study/${encodeURIComponent(set.id)}`} aria-label={`Open ${set.title}`}>Open <span>→</span></a>
-        <StudySetActions studySetId={set.id} title={set.title} signInPath={signInPath} onRenamed={onRenamed} onDeleted={onDeleted} />
+        {lecture && <a className="open-set ask-set" href={`/lecture/${encodeURIComponent(set.id)}?tab=tutor`} aria-label={`Ask Buddy about ${set.title}`}>Ask Buddy</a>}
+        <a className="open-set" href={lecture ? `/lecture/${encodeURIComponent(set.id)}` : `/study/${encodeURIComponent(set.id)}`} aria-label={`Open ${set.title}`}>Open <span>→</span></a>
+        <StudySetActions studySetId={set.id} title={set.title} signInPath={signInPath} onRenamed={onRenamed} onDeleted={onDeleted} resourceType={lecture ? "lecture" : "study-set"} />
       </div>
     </article>
   );
@@ -92,13 +93,15 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  const visibleSets = useMemo(() => data ? filterAndSortStudySets(data.studySets, query, sourceFilter, sort) : [], [data, query, sourceFilter, sort]);
+  const libraryItems = useMemo(() => data ? [...data.studySets, ...data.lectures] : [], [data]);
+  const visibleSets = useMemo(() => filterAndSortStudySets(libraryItems, query, sourceFilter, sort), [libraryItems, query, sourceFilter, sort]);
   const controlsActive = Boolean(query.trim()) || sourceFilter !== "all" || sort !== "updated";
 
   function renamed(setId: string, title: string, updatedAt: string) {
     setData((current) => current ? {
       ...current,
       studySets: current.studySets.map((set) => set.id === setId ? { ...set, title, updatedAt } : set),
+      lectures: current.lectures.map((lecture) => lecture.id === setId ? { ...lecture, title, updatedAt } : lecture),
       recentAttempts: current.recentAttempts.map((attempt) => attempt.studySetId === setId ? { ...attempt, studySetTitle: title } : attempt),
     } : current);
     setNotice("Study set renamed.");
@@ -108,6 +111,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     setData((current) => current ? {
       ...current,
       studySets: current.studySets.filter((set) => set.id !== setId),
+      lectures: current.lectures.filter((lecture) => lecture.id !== setId),
       recentAttempts: current.recentAttempts.filter((attempt) => attempt.studySetId !== setId),
     } : current);
     setNotice("Study set deleted.");
@@ -127,6 +131,9 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
           <div className="welcome-actions">
             {hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}
             <Link className="primary-button link-button" href="/?new=1">＋ New Study</Link>
+            <Link className="secondary-button link-button" href="/lecture/new">● Record Lecture</Link>
+            <Link className="secondary-button link-button" href="/study-plan">Study Plan</Link>
+            <Link className="secondary-button link-button" href="/adaptive">Adaptive Practice</Link>
           </div>
         </header>
         {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
@@ -136,6 +143,11 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
 
         {data && (
           <>
+            <section className="daily-review-card dashboard-plan-card" aria-labelledby="dashboard-plan-heading">
+              <div className="daily-review-icon" aria-hidden="true">✦</div>
+              <div className="daily-review-copy"><span className="step-label">Personalized schedule</span><h2 id="dashboard-plan-heading">Today’s Study Plan</h2>{data.todayPlan ? <p><b>{data.todayPlan.totalTasks ? `${data.todayPlan.completedTasks} of ${data.todayPlan.totalTasks} tasks complete` : "Today is clear"}</b><span>{data.todayPlan.plannedMinutes} planned minutes · {data.todayPlan.title}</span></p> : <p><b>Turn your progress into a daily plan.</b><span>Buddy prioritizes due cards and weaker topics within your available time.</span></p>}</div>
+              <Link className="primary-button link-button" href={data.todayPlan?.nextTask?.actionHref || "/study-plan"}>{data.todayPlan?.nextTask?.actionHref ? "Start Studying" : data.todayPlan ? "View Plan" : "Create Study Plan"} <span>→</span></Link>
+            </section>
             <section className="daily-review-card" aria-labelledby="daily-review-heading">
               <div className="daily-review-icon" aria-hidden="true">↻</div>
               <div className="daily-review-copy">
@@ -147,12 +159,18 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
             </section>
             <div className="progress-summary" aria-label="Study progress">
               <article><small>Study sets</small><b>{data.progress.totalStudySets}</b></article>
+              <article><small>Lectures</small><b>{data.progress.totalLectures}</b></article>
               <article><small>Quiz attempts</small><b>{data.progress.totalAttempts}</b></article>
               <article><small>Average score</small><b>{data.progress.averageScore === null ? "—" : `${data.progress.averageScore}%`}</b></article>
               <article><small>Reviewed today</small><b>{data.review.reviewedToday}</b></article>
             </div>
 
-            {data.studySets.length === 0 ? (
+            {data.learningInsights && <section className="dashboard-insights" aria-labelledby="dashboard-insights-heading">
+              <div className="dashboard-insights-heading"><div><span className="step-label">Learning analytics</span><h2 id="dashboard-insights-heading">Learning Insights</h2><p>{data.learningInsights.overview.needsReview} topics need review · {data.learningInsights.overview.developing} developing · {data.learningInsights.overview.strong} strong</p></div><div className="welcome-actions"><Link className="secondary-button link-button" href="/study-plan">Create Study Plan</Link><Link className="primary-button link-button" href="/adaptive">Practice Weak Topics <span>→</span></Link><Link className="secondary-button link-button" href="/progress">View Insights</Link></div></div>
+              {data.learningInsights.weakTopics.length ? <div className="dashboard-insight-topics">{data.learningInsights.weakTopics.map((topic) => <Link key={topic.key} href="/progress"><span><b>{topic.title}</b><small>{topic.explanation}</small></span><strong>{topic.score ?? "—"}</strong></Link>)}</div> : <p className="dashboard-insights-empty">{data.learningInsights.overview.topicsStudied ? "Nothing needs focused review right now. Keep practicing to strengthen the evidence." : "Complete a quiz or review flashcards to start seeing topic-level insights."}</p>}
+            </section>}
+
+            {libraryItems.length === 0 ? (
               <section className="dashboard-empty">
                 <span aria-hidden="true">✦</span><h2>Your study space is ready</h2><p>Create and save your first study set. It will appear here automatically.</p><Link className="primary-button link-button" href="/?new=1">Create your first study set</Link>
               </section>
@@ -161,13 +179,13 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
               <section className="library-controls" aria-label="Study set controls">
                 <label className="search-control"><span className="visually-hidden">Search study sets</span><i aria-hidden="true">⌕</i><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search study sets…" />{query && <button type="button" onClick={() => setQuery("")} aria-label="Clear search">×</button>}</label>
                 <div className="source-filters" role="group" aria-label="Filter by source">
-                  {(["all", "pdf", "manual"] as const).map((value) => <button type="button" key={value} className={sourceFilter === value ? "active" : ""} aria-pressed={sourceFilter === value} onClick={() => setSourceFilter(value)}>{value === "manual" ? "Notes" : value === "pdf" ? "PDF" : "All"}</button>)}
+                  {(["all", "pdf", "manual", "lecture"] as const).map((value) => <button type="button" key={value} className={sourceFilter === value ? "active" : ""} aria-pressed={sourceFilter === value} onClick={() => setSourceFilter(value)}>{value === "manual" ? "Notes" : value === "pdf" ? "PDF" : value === "lecture" ? "Lectures" : "All"}</button>)}
                 </div>
                 <label className="sort-control"><span>Sort</span><select value={sort} onChange={(event) => setSort(event.target.value as StudySetSort)}><option value="updated">Recently updated</option><option value="newest">Newest created</option><option value="oldest">Oldest created</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
               </section>
               <div className="dashboard-columns">
                 <section className="dashboard-section">
-                  <div className="dashboard-section-heading"><div><span className="step-label">Library</span><h2>Study Sets</h2></div><small>{visibleSets.length} of {data.studySets.length}</small></div>
+                  <div className="dashboard-section-heading"><div><span className="step-label">Library</span><h2>Study Sets &amp; Lectures</h2></div><small>{visibleSets.length} of {libraryItems.length}</small></div>
                   {visibleSets.length ? <div className="study-set-list">{visibleSets.map((set) => <StudySetCard key={set.id} set={set} signInPath={signInPath} onRenamed={(title, updatedAt) => renamed(set.id, title, updatedAt)} onDeleted={() => deleted(set.id)} />)}</div> : <div className="filtered-empty"><span aria-hidden="true">⌕</span><h3>No matching study sets</h3><p>{query.trim() ? `No study sets match “${query.trim()}”.` : "No study sets match the selected filters."}</p><button type="button" className="secondary-button" onClick={clearControls}>Clear filters</button></div>}
                 </section>
                 <section className="dashboard-section activity-section">

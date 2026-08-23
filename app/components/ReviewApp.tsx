@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { ReviewSession } from "../services/dashboardTypes";
-import { loadReviewSessionRequest, PersistenceRequestError, saveFlashcardReviewRequest } from "../services/studyPersistenceClient";
+import { loadReviewSessionRequest, PersistenceRequestError, saveFlashcardReviewRequest, updateStudyPlanTaskRequest } from "../services/studyPersistenceClient";
 import type { ReviewRating } from "../types";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen, type ReviewCompletionStats } from "./FlashcardScreen";
 
-type Props = { studySetId: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
+type Props = { studySetId: string | null; planTaskId?: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
 
-export function ReviewApp({ studySetId, user, signInPath, signOutPath }: Props) {
+export function ReviewApp({ studySetId, planTaskId = null, user, signInPath, signOutPath }: Props) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -41,6 +41,11 @@ export function ReviewApp({ studySetId, user, signInPath, signOutPath }: Props) 
     await saveFlashcardReviewRequest({ flashcardId: card.id, clientReviewKey, rating });
   }
 
+  function finish(stats: ReviewCompletionStats) {
+    setComplete(stats);
+    if (planTaskId) void updateStudyPlanTaskRequest(planTaskId, "completed").catch(() => undefined);
+  }
+
   return (
     <main className="app-shell review-shell">
       <AppHeader user={user} signInPath={signInPath} signOutPath={signOutPath} active="dashboard" />
@@ -59,7 +64,7 @@ export function ReviewApp({ studySetId, user, signInPath, signOutPath }: Props) 
             <span><b>{complete.needsPractice}</b> Need practice</span>
           </div>
           <div className="review-complete-actions">
-            <a className="primary-button link-button" href="/dashboard">Back to Dashboard</a>
+            <a className="primary-button link-button" href={planTaskId ? "/study-plan" : "/dashboard"}>{planTaskId ? "Continue Study Plan" : "Back to Dashboard"}</a>
             <button type="button" className="secondary-button" onClick={() => void load()}>Review More</button>
           </div>
         </section>
@@ -81,7 +86,7 @@ export function ReviewApp({ studySetId, user, signInPath, signOutPath }: Props) 
           onStartOver={() => window.location.assign(studySetId ? `/study/${encodeURIComponent(studySetId)}` : "/dashboard")}
           startOverLabel={studySetId ? "Back to set" : "Dashboard"}
           savePanel={session.summary.remainingDueCount > 0 ? <div className="review-session-note" role="status">{session.cards.length} cards in this session · {session.summary.remainingDueCount} more due afterward</div> : undefined}
-          scheduledReview={{ onRate: rate, onComplete: setComplete }}
+          scheduledReview={{ onRate: rate, onComplete: finish }}
         />
       )}
     </main>

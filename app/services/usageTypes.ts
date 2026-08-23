@@ -1,7 +1,8 @@
-import type { MaterialSource, StudyMode } from "../types";
+import type { StudyMode, StudySetSource } from "../types";
 import type { PlanType } from "../utils/planConfig";
 
-export type UsageSourceType = MaterialSource | "ocr";
+export type UsageSourceType = StudySetSource | "ocr" | "lecture";
+export type GenerationUsageType = StudyMode | "lecture-notes" | "lecture-chapters";
 
 export type UsageSummary = {
   plan: PlanType;
@@ -15,9 +16,22 @@ export type UsageSummary = {
   limitReached: boolean;
 };
 
+export type TranscriptionUsageSummary = UsageSummary;
+export type LectureChatUsageSummary = UsageSummary;
+
+export type TranscriptionUsageMetadata = {
+  transcriptionRequestId: string;
+  segmentCount: number;
+  segmentIndex: number;
+  durationSeconds: number;
+  totalDurationSeconds: number;
+  audioBytes: number;
+  mimeType: string;
+};
+
 export type GenerationUsageMetadata = {
   generationRequestId: string;
-  generationType: StudyMode;
+  generationType: GenerationUsageType;
   sourceType: UsageSourceType;
   chunkCount: number;
   chunkIndex: number;

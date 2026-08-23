@@ -6,7 +6,7 @@ export const studySets = sqliteTable("study_sets", {
   userId: text("user_id").notNull(),
   clientSaveKey: text("client_save_key").notNull(),
   title: text("title").notNull(),
-  sourceType: text("source_type", { enum: ["manual", "pdf"] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "lecture"] }).notNull(),
   sourceText: text("source_text").notNull(),
   sourceFileName: text("source_file_name"),
   sourcePageCount: integer("source_page_count"),
@@ -22,6 +22,244 @@ export const studySets = sqliteTable("study_sets", {
 }, (table) => [
   uniqueIndex("study_sets_user_save_key_unique").on(table.userId, table.clientSaveKey),
   index("study_sets_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const lectures = sqliteTable("lectures", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  clientSaveKey: text("client_save_key").notNull(),
+  title: text("title").notNull(),
+  rawTranscript: text("raw_transcript").notNull(),
+  editedTranscript: text("edited_transcript").notNull(),
+  durationSeconds: integer("duration_seconds").notNull(),
+  wordCount: integer("word_count").notNull(),
+  transcriptionStatus: text("transcription_status", { enum: ["complete", "failed"] }).notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lectures_user_save_key_unique").on(table.userId, table.clientSaveKey),
+  index("lectures_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const lectureTranscriptSegments = sqliteTable("lecture_transcript_segments", {
+  id: text("id").primaryKey(),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  position: integer("position").notNull(),
+  text: text("text").notNull(),
+  startTimeSeconds: integer("start_time_seconds").notNull(),
+  endTimeSeconds: integer("end_time_seconds").notNull(),
+  startTextOffset: integer("start_text_offset").notNull(),
+  endTextOffset: integer("end_text_offset").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_segments_lecture_position_unique").on(table.lectureId, table.position),
+  index("lecture_segments_user_lecture_idx").on(table.userId, table.lectureId),
+]);
+
+export const lectureChapterVersions = sqliteTable("lecture_chapter_versions", {
+  lectureId: text("lecture_id").primaryKey().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  sourceTranscriptHash: text("source_transcript_hash").notNull(),
+  sourceTranscriptUpdatedAt: integer("source_transcript_updated_at").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("lecture_chapter_versions_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const lectureChapters = sqliteTable("lecture_chapters", {
+  id: text("id").primaryKey(),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  position: integer("position").notNull(),
+  title: text("title").notNull(),
+  summary: text("summary").notNull(),
+  startTimeSeconds: integer("start_time_seconds"),
+  endTimeSeconds: integer("end_time_seconds"),
+  startTextOffset: integer("start_text_offset").notNull(),
+  endTextOffset: integer("end_text_offset").notNull(),
+  keyConceptsJson: text("key_concepts_json").notNull(),
+  studyRelevant: integer("study_relevant", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_chapters_lecture_position_unique").on(table.lectureId, table.position),
+  index("lecture_chapters_user_lecture_idx").on(table.userId, table.lectureId),
+]);
+
+export const lectureRetrievalVersions = sqliteTable("lecture_retrieval_versions", {
+  lectureId: text("lecture_id").primaryKey().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  sourceTranscriptHash: text("source_transcript_hash").notNull(),
+  chunkCount: integer("chunk_count").notNull(),
+  embeddingMethod: text("embedding_method").notNull(),
+  embeddingModel: text("embedding_model").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("lecture_retrieval_versions_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const lectureRetrievalChunks = sqliteTable("lecture_retrieval_chunks", {
+  id: text("id").primaryKey(),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "set null" }),
+  position: integer("position").notNull(),
+  startTextOffset: integer("start_text_offset").notNull(),
+  endTextOffset: integer("end_text_offset").notNull(),
+  startTimeSeconds: integer("start_time_seconds"),
+  endTimeSeconds: integer("end_time_seconds"),
+  wordCount: integer("word_count").notNull(),
+  embeddingJson: text("embedding_json").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_retrieval_chunks_lecture_position_unique").on(table.lectureId, table.position),
+  index("lecture_retrieval_chunks_user_lecture_chapter_idx").on(table.userId, table.lectureId, table.chapterId),
+]);
+
+export const lectureConversations = sqliteTable("lecture_conversations", {
+  id: text("id").primaryKey(),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  title: text("title").notNull(),
+  scope: text("scope", { enum: ["lecture", "chapter"] }).notNull().default("lecture"),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "set null" }),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("lecture_conversations_user_lecture_updated_idx").on(table.userId, table.lectureId, table.updatedAt),
+]);
+
+export const lectureChatMessages = sqliteTable("lecture_chat_messages", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id").notNull().references(() => lectureConversations.id, { onDelete: "cascade" }),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  role: text("role", { enum: ["user", "assistant"] }).notNull(),
+  content: text("content").notNull(),
+  sourceRefsJson: text("source_refs_json"),
+  tutorMode: text("tutor_mode", { enum: ["explanation", "socratic", "hint", "active-recall", "evaluation", "teach-back", "absent"] }),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("lecture_chat_messages_conversation_created_idx").on(table.conversationId, table.createdAt),
+  index("lecture_chat_messages_user_lecture_idx").on(table.userId, table.lectureId),
+]);
+
+export const topicLearningSignals = sqliteTable("topic_learning_signals", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "cascade" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "cascade" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "cascade" }),
+  sourceType: text("source_type", { enum: ["tutor"] }).notNull(),
+  outcome: text("outcome", { enum: ["help_requested", "misconception", "correct_teach_back"] }).notNull(),
+  weight: real("weight").notNull().default(1),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("topic_learning_signals_user_created_idx").on(table.userId, table.createdAt),
+  index("topic_learning_signals_user_chapter_created_idx").on(table.userId, table.chapterId, table.createdAt),
+  index("topic_learning_signals_user_study_set_created_idx").on(table.userId, table.studySetId, table.createdAt),
+]);
+
+export const studyPlans = sqliteTable("study_plans", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  title: text("title").notNull(),
+  mode: text("mode", { enum: ["exam", "ongoing"] }).notNull(),
+  examDate: text("exam_date"),
+  status: text("status", { enum: ["active", "completed", "archived"] }).notNull().default("active"),
+  defaultDailyMinutes: integer("default_daily_minutes").notNull(),
+  weeklyAvailabilityJson: text("weekly_availability_json").notNull(),
+  selectedStudySetIdsJson: text("selected_study_set_ids_json"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("study_plans_user_status_updated_idx").on(table.userId, table.status, table.updatedAt),
+]);
+
+export const studyPlanDays = sqliteTable("study_plan_days", {
+  id: text("id").primaryKey(),
+  planId: text("plan_id").notNull().references(() => studyPlans.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  planDate: text("plan_date").notNull(),
+  availableMinutes: integer("available_minutes").notNull(),
+  status: text("status", { enum: ["upcoming", "in_progress", "completed", "missed"] }).notNull().default("upcoming"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("study_plan_days_plan_date_unique").on(table.planId, table.planDate),
+  index("study_plan_days_user_date_status_idx").on(table.userId, table.planDate, table.status),
+]);
+
+export const studyPlanTasks = sqliteTable("study_plan_tasks", {
+  id: text("id").primaryKey(),
+  planDayId: text("plan_day_id").notNull().references(() => studyPlanDays.id, { onDelete: "cascade" }),
+  planId: text("plan_id").notNull().references(() => studyPlans.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  taskType: text("task_type", { enum: ["flashcard_review", "topic_review", "quiz", "lecture_chapter", "ask_buddy", "recap"] }).notNull(),
+  title: text("title").notNull(),
+  reason: text("reason").notNull(),
+  estimatedMinutes: integer("estimated_minutes").notNull(),
+  priority: real("priority").notNull(),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "set null" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "set null" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "set null" }),
+  topicKey: text("topic_key"),
+  status: text("status", { enum: ["pending", "completed", "skipped", "unavailable"] }).notNull().default("pending"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+  completedAt: integer("completed_at"),
+}, (table) => [
+  index("study_plan_tasks_user_plan_status_idx").on(table.userId, table.planId, table.status),
+  index("study_plan_tasks_user_study_set_status_idx").on(table.userId, table.studySetId, table.status),
+  index("study_plan_tasks_user_lecture_status_idx").on(table.userId, table.lectureId, table.status),
+]);
+
+export const lectureNotes = sqliteTable("lecture_notes", {
+  id: text("id").primaryKey(),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  notesDepth: text("notes_depth", { enum: ["concise", "standard", "detailed"] }).notNull(),
+  subject: text("subject").notNull(),
+  examType: text("exam_type").notNull(),
+  includeBuddyExamples: integer("include_buddy_examples", { mode: "boolean" }).notNull().default(false),
+  notesJson: text("notes_json").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_notes_lecture_unique").on(table.lectureId),
+  index("lecture_notes_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const lectureStudySets = sqliteTable("lecture_study_sets", {
+  lectureId: text("lecture_id").primaryKey().references(() => lectures.id, { onDelete: "cascade" }),
+  studySetId: text("study_set_id").notNull().references(() => studySets.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  focus: text("focus", { enum: ["balanced", "key-concepts", "exam-focus", "definitions", "difficult-concepts"] }).notNull().default("balanced"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_study_sets_study_set_unique").on(table.studySetId),
+  index("lecture_study_sets_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
+export const chapterStudySets = sqliteTable("chapter_study_sets", {
+  chapterId: text("chapter_id").primaryKey().references(() => lectureChapters.id, { onDelete: "cascade" }),
+  studySetId: text("study_set_id").notNull().references(() => studySets.id, { onDelete: "cascade" }),
+  lectureId: text("lecture_id").notNull().references(() => lectures.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull(),
+  focus: text("focus", { enum: ["balanced", "key-concepts", "exam-focus", "definitions", "difficult-concepts"] }).notNull().default("balanced"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("chapter_study_sets_study_set_unique").on(table.studySetId),
+  index("chapter_study_sets_user_lecture_idx").on(table.userId, table.lectureId),
 ]);
 
 export const flashcards = sqliteTable("flashcards", {
@@ -106,6 +344,81 @@ export const quizAnswers = sqliteTable("quiz_answers", {
   uniqueIndex("quiz_answers_attempt_question_unique").on(table.attemptId, table.questionId),
 ]);
 
+export const adaptivePracticeSessions = sqliteTable("adaptive_practice_sessions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  scopeType: text("scope_type", { enum: ["weak_topics", "study_set", "lecture", "chapter", "mixed"] }).notNull(),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "set null" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "set null" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "set null" }),
+  topicKey: text("topic_key"),
+  targetQuestionCount: integer("target_question_count").notNull(),
+  startingDifficulty: text("starting_difficulty", { enum: ["easy", "medium", "hard"] }).notNull(),
+  status: text("status", { enum: ["active", "completed", "abandoned"] }).notNull().default("active"),
+  planTaskId: text("plan_task_id").references(() => studyPlanTasks.id, { onDelete: "set null" }),
+  startedAt: integer("started_at").notNull(),
+  completedAt: integer("completed_at"),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("adaptive_sessions_user_status_updated_idx").on(table.userId, table.status, table.updatedAt),
+  index("adaptive_sessions_user_scope_updated_idx").on(table.userId, table.scopeType, table.updatedAt),
+]);
+
+export const adaptiveQuestionBank = sqliteTable("adaptive_question_bank", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  sourceQuestionId: text("source_question_id").references(() => quizQuestions.id, { onDelete: "cascade" }),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "cascade" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "cascade" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "cascade" }),
+  topicKey: text("topic_key").notNull(),
+  topicTitle: text("topic_title").notNull(),
+  difficulty: text("difficulty", { enum: ["easy", "medium", "hard"] }).notNull(),
+  question: text("question").notNull(),
+  normalizedQuestion: text("normalized_question").notNull(),
+  optionsJson: text("options_json").notNull(),
+  correctIndex: integer("correct_index").notNull(),
+  explanation: text("explanation").notNull(),
+  hint: text("hint").notNull(),
+  sourceType: text("source_type", { enum: ["saved", "ai", "smart-fallback"] }).notNull(),
+  provider: text("provider"),
+  model: text("model"),
+  usedCount: integer("used_count").notNull().default(0),
+  lastUsedAt: integer("last_used_at"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("adaptive_bank_user_source_question_unique").on(table.userId, table.sourceQuestionId),
+  index("adaptive_bank_user_scope_difficulty_used_idx").on(table.userId, table.studySetId, table.difficulty, table.lastUsedAt),
+  index("adaptive_bank_user_topic_difficulty_used_idx").on(table.userId, table.topicKey, table.difficulty, table.lastUsedAt),
+]);
+
+export const adaptiveAnswerEvents = sqliteTable("adaptive_answer_events", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  sessionId: text("session_id").notNull().references(() => adaptivePracticeSessions.id, { onDelete: "cascade" }),
+  questionBankId: text("question_bank_id").references(() => adaptiveQuestionBank.id, { onDelete: "set null" }),
+  clientAnswerKey: text("client_answer_key").notNull(),
+  topicKey: text("topic_key").notNull(),
+  topicTitle: text("topic_title").notNull(),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "set null" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "set null" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "set null" }),
+  difficulty: text("difficulty", { enum: ["easy", "medium", "hard"] }).notNull(),
+  result: text("result", { enum: ["correct", "incorrect", "skipped"] }).notNull(),
+  hintUsed: integer("hint_used", { mode: "boolean" }).notNull().default(false),
+  selectedIndex: integer("selected_index"),
+  questionSnapshot: text("question_snapshot").notNull(),
+  optionsJson: text("options_json").notNull(),
+  correctIndex: integer("correct_index").notNull(),
+  explanation: text("explanation").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("adaptive_answers_user_client_key_unique").on(table.userId, table.clientAnswerKey),
+  index("adaptive_answers_user_created_idx").on(table.userId, table.createdAt),
+  index("adaptive_answers_session_created_idx").on(table.sessionId, table.createdAt),
+  index("adaptive_answers_user_topic_created_idx").on(table.userId, table.topicKey, table.createdAt),
+]);
+
 export const usageDailyCounters = sqliteTable("usage_daily_counters", {
   id: text("id").primaryKey(),
   actorKey: text("actor_key").notNull(),
@@ -113,6 +426,10 @@ export const usageDailyCounters = sqliteTable("usage_daily_counters", {
   plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
   usedCount: integer("used_count").notNull().default(0),
   reservedCount: integer("reserved_count").notNull().default(0),
+  transcriptionUsedCount: integer("transcription_used_count").notNull().default(0),
+  transcriptionReservedCount: integer("transcription_reserved_count").notNull().default(0),
+  lectureChatUsedCount: integer("lecture_chat_used_count").notNull().default(0),
+  lectureChatReservedCount: integer("lecture_chat_reserved_count").notNull().default(0),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
@@ -129,6 +446,16 @@ export const generationRateWindows = sqliteTable("generation_rate_windows", {
   uniqueIndex("generation_rate_actor_window_unique").on(table.actorKey, table.windowStart),
 ]);
 
+export const transcriptionRateWindows = sqliteTable("transcription_rate_windows", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("transcription_rate_actor_window_unique").on(table.actorKey, table.windowStart),
+]);
+
 export const usageAtomicGuards = sqliteTable("usage_atomic_guards", {
   id: text("id").primaryKey(),
   rateAllowed: integer("rate_allowed"),
@@ -138,14 +465,71 @@ export const usageAtomicGuards = sqliteTable("usage_atomic_guards", {
   check("usage_atomic_guards_quota_allowed", sql`${table.quotaAllowed} IS NULL OR ${table.quotaAllowed} = 1`),
 ]);
 
+export const transcriptionRequests = sqliteTable("transcription_requests", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  clientRequestId: text("client_request_id").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  dailyLimit: integer("daily_limit").notNull(),
+  usageDate: text("usage_date").notNull(),
+  status: text("status", { enum: ["reserved", "succeeded", "failed"] }).notNull(),
+  segmentCount: integer("segment_count").notNull(),
+  completedSegments: integer("completed_segments").notNull().default(0),
+  activeSegmentIndex: integer("active_segment_index").notNull().default(-1),
+  totalDurationSeconds: integer("total_duration_seconds").notNull(),
+  totalAudioBytes: integer("total_audio_bytes").notNull().default(0),
+  provider: text("provider"),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("transcription_requests_actor_client_unique").on(table.actorKey, table.clientRequestId),
+  index("transcription_requests_actor_status_updated_idx").on(table.actorKey, table.status, table.updatedAt),
+  index("transcription_requests_user_created_idx").on(table.userId, table.createdAt),
+]);
+
+export const transcriptionRequestSegments = sqliteTable("transcription_request_segments", {
+  id: text("id").primaryKey(),
+  requestId: text("request_id").notNull().references(() => transcriptionRequests.id, { onDelete: "cascade" }),
+  segmentIndex: integer("segment_index").notNull(),
+  durationSeconds: integer("duration_seconds").notNull(),
+  audioBytes: integer("audio_bytes").notNull(),
+  mimeType: text("mime_type").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("transcription_segments_request_index_unique").on(table.requestId, table.segmentIndex),
+]);
+
+export const transcriptionUsageEvents = sqliteTable("transcription_usage_events", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  requestId: text("request_id").notNull().references(() => transcriptionRequests.id),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  successful: integer("successful", { mode: "boolean" }).notNull().default(true),
+  segmentCount: integer("segment_count").notNull(),
+  durationSeconds: integer("duration_seconds").notNull(),
+  audioBytes: integer("audio_bytes").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("transcription_usage_request_unique").on(table.requestId),
+  index("transcription_usage_actor_created_idx").on(table.actorKey, table.createdAt),
+  index("transcription_usage_user_created_idx").on(table.userId, table.createdAt),
+]);
+
 export const generationRequests = sqliteTable("generation_requests", {
   id: text("id").primaryKey(),
   actorKey: text("actor_key").notNull(),
   clientRequestId: text("client_request_id").notNull(),
   userId: text("user_id"),
   guestId: text("guest_id"),
-  generationType: text("generation_type", { enum: ["flashcards", "quiz"] }).notNull(),
-  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr"] }).notNull(),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters"] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture"] }).notNull(),
   plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
   dailyLimit: integer("daily_limit").notNull(),
   rateLimit: integer("rate_limit").notNull(),
@@ -184,8 +568,8 @@ export const usageEvents = sqliteTable("usage_events", {
   userId: text("user_id"),
   guestId: text("guest_id"),
   requestId: text("request_id").notNull().references(() => generationRequests.id),
-  generationType: text("generation_type", { enum: ["flashcards", "quiz"] }).notNull(),
-  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr"] }).notNull(),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters"] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture"] }).notNull(),
   plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
   generationSource: text("generation_source", { enum: ["ai", "smart-fallback", "mixed"] }).notNull(),
   successful: integer("successful", { mode: "boolean" }).notNull().default(true),
@@ -200,6 +584,55 @@ export const usageEvents = sqliteTable("usage_events", {
   index("usage_events_actor_created_idx").on(table.actorKey, table.createdAt),
   index("usage_events_user_created_idx").on(table.userId, table.createdAt),
   index("usage_events_type_created_idx").on(table.generationType, table.createdAt),
+]);
+
+export const lectureChatRateWindows = sqliteTable("lecture_chat_rate_windows", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_chat_rate_actor_window_unique").on(table.actorKey, table.windowStart),
+]);
+
+export const lectureChatRequests = sqliteTable("lecture_chat_requests", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  clientRequestId: text("client_request_id").notNull(),
+  conversationId: text("conversation_id").references(() => lectureConversations.id, { onDelete: "set null" }),
+  responseMessageId: text("response_message_id"),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  dailyLimit: integer("daily_limit").notNull(),
+  usageDate: text("usage_date").notNull(),
+  status: text("status", { enum: ["reserved", "succeeded", "failed"] }).notNull(),
+  provider: text("provider"),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_chat_requests_actor_client_unique").on(table.actorKey, table.clientRequestId),
+  index("lecture_chat_requests_actor_status_updated_idx").on(table.actorKey, table.status, table.updatedAt),
+  index("lecture_chat_requests_user_created_idx").on(table.userId, table.createdAt),
+]);
+
+export const lectureChatUsageEvents = sqliteTable("lecture_chat_usage_events", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  requestId: text("request_id").notNull().references(() => lectureChatRequests.id),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  provider: text("provider").notNull(),
+  model: text("model"),
+  countsTowardQuota: integer("counts_toward_quota", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("lecture_chat_usage_request_unique").on(table.requestId),
+  index("lecture_chat_usage_actor_created_idx").on(table.actorKey, table.createdAt),
+  index("lecture_chat_usage_user_created_idx").on(table.userId, table.createdAt),
 ]);
 
 export const subscriptions = sqliteTable("subscriptions", {

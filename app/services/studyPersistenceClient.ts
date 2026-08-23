@@ -27,13 +27,22 @@ export async function saveStudySetRequest(payload: SaveStudySetInput) {
   return responseJson<{ studySetId: string; savedAt: number; duplicate: boolean }>(response);
 }
 
-export async function saveQuizAttemptRequest(payload: { studySetId: string; clientAttemptKey: string; answers: number[] }) {
+export async function saveQuizAttemptRequest(payload: { studySetId: string; clientAttemptKey: string; answers: number[]; planTaskId?: string | null }) {
   const response = await fetch("/api/quiz-attempts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   return responseJson<{ attemptId: string; score: number; totalQuestions: number; percentage: number; completedAt: number; duplicate: boolean }>(response);
+}
+
+export async function updateStudyPlanTaskRequest(id: string, status: "completed" | "skipped" | "pending") {
+  const response = await fetch(`/api/study-plan/tasks/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  return responseJson<{ taskId: string; status: string }>(response);
 }
 
 export async function loadDashboardRequest() {
