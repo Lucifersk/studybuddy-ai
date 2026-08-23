@@ -26,7 +26,8 @@ test("production shell includes recovery UI and an overflow-safe mobile navigati
     fs.readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
   assert.match(header, /className="mobile-nav"/);
-  assert.match(header, /prefetch=\{false\}/);
+  assert.doesNotMatch(header, /from "next\/link"/);
+  assert.match(header, /<a href="\/dashboard"/);
   assert.match(styles, /\.primary-links,\.topbar-menu > \.plans-link \{ display: none; \}/);
   assert.match(errorBoundary, /Your saved study material is unchanged/);
   assert.match(notFound, /The link may be outdated/);

@@ -1,7 +1,7 @@
 "use client";
 
+/* eslint-disable @next/next/no-html-link-for-pages -- Recovery must work even when client routing failed. */
 import { useEffect } from "react";
-import Link from "next/link";
 
 export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
@@ -15,7 +15,7 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
         <span aria-hidden="true">!</span>
         <h1>This page needs a quick retry.</h1>
         <p>Your saved study material is unchanged. Try this page again, or return home if the problem continues.</p>
-        <div><button type="button" className="primary-button" onClick={reset}>Try Again</button><Link prefetch={false} className="secondary-button link-button" href="/">Buddy AI Home</Link></div>
+        <div><button type="button" className="primary-button" onClick={reset}>Try Again</button><a className="secondary-button link-button" href="/">Buddy AI Home</a></div>
       </section>
     </main>
   );
