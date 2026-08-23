@@ -11,6 +11,7 @@ import { usageErrorResponse, usageRequestContext, usageResponse, type UsageReque
 import { chunkLectureTranscript } from "../../../utils/lectureNotes.ts";
 import { mergeFlashcardGroups, mergeQuizGroups } from "../../../utils/deduplicateQuestions.ts";
 import { distributeGenerationCount, parseStoredGenerationSettings, requestSettingsForMode } from "../../../utils/generationSettings.ts";
+import { ProviderConfigurationError } from "../../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 
@@ -82,6 +83,10 @@ export async function POST(request: Request) {
       try { await failGenerationRequest(context.db, context.actor, generationRequestId); } catch { /* Preserve original failure. */ }
     }
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
+    if (error instanceof ProviderConfigurationError) {
+      const payload = { error: "provider_not_configured", message: error.message, code: "provider_not_configured" };
+      return context ? usageResponse(context, payload, 503) : Response.json(payload, { status: 503 });
+    }
     const payload = { error: "lecture_study_generation_failed", message: "We couldn't create grounded study material. Existing saved cards and quiz questions are unchanged." };
     return context ? usageResponse(context, payload, 500) : Response.json(payload, { status: 500 });
   }

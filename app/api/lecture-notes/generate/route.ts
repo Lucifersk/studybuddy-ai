@@ -17,6 +17,7 @@ import {
   localLectureSynthesis,
   parseLectureNotesGenerationInput,
 } from "../../../utils/lectureNotes.ts";
+import { ProviderConfigurationError } from "../../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 
@@ -72,6 +73,10 @@ export async function POST(request: Request) {
       return context ? usageResponse(context, payload, 400) : Response.json(payload, { status: 400 });
     }
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
+    if (error instanceof ProviderConfigurationError) {
+      const payload = { error: "provider_not_configured", message: error.message, code: "provider_not_configured" };
+      return context ? usageResponse(context, payload, 503) : Response.json(payload, { status: 503 });
+    }
     const payload = { error: "lecture_notes_generation_failed", message: "We couldn't generate grounded lecture notes. Your transcript and existing notes are unchanged.", code: "lecture_notes_generation_failed" };
     return context ? usageResponse(context, payload, 500) : Response.json(payload, { status: 500 });
   }

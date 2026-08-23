@@ -1,5 +1,6 @@
 import type { LectureChunkExtraction, LectureNotesDocument, LectureNotesGenerationInput } from "./lectureNotesTypes.ts";
 import { validateLectureChunkExtraction, validateLectureNotesDocument } from "../utils/lectureNotes.ts";
+import { fetchProvider, ProviderConfigurationError, smartFallbackAllowed } from "../utils/providerRuntime.ts";
 
 export type ProviderName = "gemini" | "openai";
 type ProviderResult<T> = { value: T; provider: ProviderName; model: string };
@@ -64,10 +65,10 @@ async function callOpenAI(prompt: string, schema: unknown, schemaName: string, i
     : purpose === "chapters" ? process.env.OPENAI_LECTURE_CHAPTERS_MODEL || process.env.OPENAI_LECTURE_NOTES_MODEL || "gpt-5.6-luna"
     : purpose === "study" ? process.env.OPENAI_LECTURE_STUDY_MODEL || process.env.OPENAI_LECTURE_NOTES_MODEL || "gpt-5.6-luna"
       : process.env.OPENAI_LECTURE_NOTES_MODEL || "gpt-5.6-luna";
-  const response = await fetcher("https://api.openai.com/v1/responses", {
+  const response = await fetchProvider("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: JSON.stringify({ model, store: false, instructions, input: prompt, text: { format: { type: "json_schema", name: schemaName, strict: true, schema } } }),
-  });
+  }, fetcher);
   if (!response.ok) throw new Error("The lecture-notes provider request failed.");
   const body = await response.json() as { output_text?: string; output?: Array<{ content?: Array<{ type?: string; text?: string }> }> };
   const raw = body.output_text || body.output?.flatMap((item) => item.content || []).find((item) => item.type === "output_text")?.text;
@@ -80,10 +81,10 @@ async function callGemini(prompt: string, instructions: string, purpose: Lecture
     : purpose === "chapters" ? process.env.GEMINI_LECTURE_CHAPTERS_MODEL || process.env.GEMINI_LECTURE_NOTES_MODEL || process.env.GEMINI_MODEL || "gemini-3.7-flash"
     : purpose === "study" ? process.env.GEMINI_LECTURE_STUDY_MODEL || process.env.GEMINI_LECTURE_NOTES_MODEL || process.env.GEMINI_MODEL || "gemini-3.7-flash"
       : process.env.GEMINI_LECTURE_NOTES_MODEL || process.env.GEMINI_MODEL || "gemini-3.7-flash";
-  const response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const response = await fetchProvider(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY || "" },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: instructions }] }, contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 0.15 } }),
-  });
+  }, fetcher);
   if (!response.ok) throw new Error("The lecture-notes provider request failed.");
   const body = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const raw = body.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -93,7 +94,10 @@ async function callGemini(prompt: string, instructions: string, purpose: Lecture
 
 async function providerJson(prompt: string, schema: unknown, schemaName: string, instructions: string, purpose: LectureProviderPurpose, fetcher: Fetcher): Promise<{ parsed: unknown; provider: ProviderName; model: string } | null> {
   const provider = chooseProvider();
-  if (!provider) return null;
+  if (!provider) {
+    if (smartFallbackAllowed()) return null;
+    throw new ProviderConfigurationError();
+  }
   const result = provider === "openai" ? await callOpenAI(prompt, schema, schemaName, instructions, purpose, fetcher) : await callGemini(prompt, instructions, purpose, fetcher);
   return { ...result, provider };
 }

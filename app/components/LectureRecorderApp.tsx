@@ -86,8 +86,21 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
   const retryIndexRef = useRef(0);
   const finishRecordingRef = useRef<() => void>(() => undefined);
   const beginRecorderRef = useRef<(stream: MediaStream, preferredMime: string) => void>(() => undefined);
+  const hasUnsavedWorkRef = useRef(false);
+  const stopDialogRef = useRef<HTMLDialogElement | null>(null);
+  const keepRecordingRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => { hasUnsavedWorkRef.current = state === "complete" && Boolean(transcript.trim()) && saveState !== "saved"; }, [saveState, state, transcript]);
+
+  useEffect(() => {
+    const dialog = stopDialogRef.current;
+    if (confirmStop && dialog && !dialog.open) {
+      dialog.showModal();
+      window.setTimeout(() => keepRecordingRef.current?.focus(), 0);
+    }
+    if (!confirmStop && dialog?.open) dialog.close();
+  }, [confirmStop]);
 
   useEffect(() => {
     const supportTimer = window.setTimeout(() => {
@@ -125,7 +138,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!(["requesting", "recording", "paused", "processing", "transcribing"] as LectureRecordingState[]).includes(stateRef.current)) return;
+      if (!(["requesting", "recording", "paused", "processing", "transcribing"] as LectureRecordingState[]).includes(stateRef.current) && !hasUnsavedWorkRef.current) return;
       event.preventDefault(); event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
@@ -296,7 +309,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
         <header className="lecture-heading">
           <span className="step-label">Lecture capture</span>
           <h1>Record a lecture. Keep the words.</h1>
-          <p>Buddy AI records in this tab, sends temporary audio securely for transcription, and never saves the raw recording.</p>
+          <p>Buddy AI records in this tab, sends temporary audio securely to an external AI transcription provider, and never saves the raw recording.</p>
         </header>
 
         <section className="lecture-card" aria-labelledby="recorder-heading">
@@ -352,7 +365,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
         </>)}
       </section>
 
-      {confirmStop && <div className="confirmation-backdrop" role="presentation"><div className="confirmation-panel" role="dialog" aria-modal="true" aria-labelledby="stop-title"><span className="dialog-icon delete" aria-hidden="true">■</span><h2 id="stop-title">Stop recording?</h2><p>Buddy AI will stop the microphone and begin transcribing everything recorded so far.</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setConfirmStop(false)}>Keep recording</button><button className="primary-button" type="button" onClick={finishRecording}>Stop and transcribe</button></div></div></div>}
+      <dialog ref={stopDialogRef} className="confirmation-panel confirmation-dialog" aria-labelledby="stop-title" onCancel={(event) => { event.preventDefault(); setConfirmStop(false); }} onClose={() => setConfirmStop(false)}><span className="dialog-icon delete" aria-hidden="true">■</span><h2 id="stop-title">Stop recording?</h2><p>Buddy AI will stop the microphone and begin transcribing everything recorded so far.</p><div className="dialog-actions"><button ref={keepRecordingRef} className="secondary-button" type="button" onClick={() => setConfirmStop(false)}>Keep recording</button><button className="primary-button" type="button" onClick={finishRecording}>Stop and transcribe</button></div></dialog>
     </main>
   );
 }

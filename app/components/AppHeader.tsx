@@ -22,19 +22,33 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
       {onBrandClick ? (
         <button className="brand" onClick={onBrandClick} aria-label="Buddy AI home">{brand}</button>
       ) : (
-        <Link className="brand" href="/" onClick={onNavigate} aria-label="Buddy AI home">{brand}</Link>
+        <Link className="brand" href="/" prefetch={false} onClick={onNavigate} aria-label="Buddy AI home">{brand}</Link>
       )}
       <div className="topbar-menu">
         {user && (
-          <div className="primary-links">
-            <Link className={active === "dashboard" ? "active" : ""} href="/dashboard" onClick={onNavigate} aria-current={active === "dashboard" ? "page" : undefined}>Dashboard</Link>
-            <Link className={active === "progress" ? "active" : ""} href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</Link>
-            <Link className={active === "mistakes" ? "active" : ""} href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistakes</Link>
-            <Link className={active === "plan" ? "active" : ""} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</Link>
-            <Link href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</Link>
-          </div>
+          <>
+            <div className="primary-links">
+              <Link prefetch={false} className={active === "dashboard" ? "active" : ""} href="/dashboard" onClick={onNavigate} aria-current={active === "dashboard" ? "page" : undefined}>Dashboard</Link>
+              <Link prefetch={false} className={active === "progress" ? "active" : ""} href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</Link>
+              <Link prefetch={false} className={active === "mistakes" ? "active" : ""} href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistakes</Link>
+              <Link prefetch={false} className={active === "plan" ? "active" : ""} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</Link>
+              <Link prefetch={false} href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</Link>
+            </div>
+            <details className="mobile-nav">
+              <summary aria-label="Open navigation menu">Menu</summary>
+              <div>
+                <Link prefetch={false} href="/dashboard" onClick={onNavigate} aria-current={active === "dashboard" ? "page" : undefined}>Dashboard</Link>
+                <Link prefetch={false} href="/review" onClick={onNavigate}>Review</Link>
+                <Link prefetch={false} href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</Link>
+                <Link prefetch={false} href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistake Notebook</Link>
+                <Link prefetch={false} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</Link>
+                <Link prefetch={false} href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</Link>
+                <Link prefetch={false} href="/plans" onClick={onNavigate}>Plans</Link>
+              </div>
+            </details>
+          </>
         )}
-        <Link className="plans-link" href="/plans" onClick={onNavigate}>Plans</Link>
+        <Link className="plans-link" href="/plans" prefetch={false} onClick={onNavigate}>Plans</Link>
         <AuthNav user={user} signInPath={signInPath} signOutPath={signOutPath} onAuthNavigate={onNavigate} />
       </div>
     </nav>

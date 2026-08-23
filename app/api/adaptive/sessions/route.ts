@@ -3,6 +3,7 @@ import { generateAdaptiveQuestions } from "../../../services/adaptiveQuestionPro
 import { StudyPersistenceError } from "../../../services/studyPersistence.ts";
 import { UsagePersistenceError, claimGenerationChunk, completeGenerationRequest, failGenerationRequest, recordGenerationChunk, reserveGenerationRequest } from "../../../services/usagePersistence.ts";
 import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../../services/usageRoute.ts";
+import { ProviderConfigurationError } from "../../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -38,6 +39,7 @@ export async function POST(request: Request) {
     }
     if (error instanceof StudyPersistenceError) return context ? usageResponse(context, { error: error.message }, error.status) : Response.json({ error: error.message }, { status: error.status });
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
+    if (error instanceof ProviderConfigurationError) return context ? usageResponse(context, { error: error.message, code: "provider_not_configured" }, 503) : Response.json({ error: error.message, code: "provider_not_configured" }, { status: 503 });
     return context ? usageResponse(context, { error: "Buddy AI couldn't start adaptive practice. Please try again." }, 503) : Response.json({ error: "Buddy AI couldn't start adaptive practice. Please try again." }, { status: 503 });
   }
 }

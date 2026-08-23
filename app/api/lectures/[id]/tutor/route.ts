@@ -5,6 +5,7 @@ import type { LectureTutorScope } from "../../../../services/lectureTutorTypes.t
 import { StudyPersistenceError } from "../../../../services/studyPersistence.ts";
 import { UsagePersistenceError } from "../../../../services/usagePersistence.ts";
 import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../../../services/usageRoute.ts";
+import { ProviderConfigurationError } from "../../../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -73,7 +74,7 @@ export async function POST(request: Request, routeContext: RouteContext) {
     }
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
     const status = error instanceof StudyPersistenceError ? error.status : 503;
-    const message = error instanceof StudyPersistenceError ? error.message : "I couldn't search this lecture right now. Please try again.";
+    const message = error instanceof StudyPersistenceError || error instanceof ProviderConfigurationError ? error.message : "I couldn't search this lecture right now. Please try again.";
     return context ? usageResponse(context, { error: "lecture_tutor_failed", message }, status) : Response.json({ error: "lecture_tutor_failed", message }, { status });
   }
 }

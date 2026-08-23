@@ -43,6 +43,16 @@ export function SavedLectureApp({ id, user, signInPath, signOutPath, initialTab 
     window.setTimeout(() => { transcriptRef.current?.focus(); transcriptRef.current?.setSelectionRange(range.start, range.end); }, 0);
   }, [tab]);
 
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!lecture || draft === lecture.editedTranscript) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [draft, lecture]);
+
   async function save() {
     if (!lecture || !draft.trim()) return;
     setStatus("saving"); setError("");

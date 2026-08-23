@@ -17,6 +17,7 @@ import {
   validateGenerationUsageMetadata,
 } from "../../services/usagePersistence.ts";
 import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../services/usageRoute.ts";
+import { fetchProvider, ProviderConfigurationError, smartFallbackAllowed } from "../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 
@@ -34,14 +35,14 @@ function parseChunkContext(value: unknown): GenerationChunkContext | null {
 
 async function callGemini(notes: string, mode: StudyMode, settings: GenerationRequestSettings, apiKey: string) {
   const model = process.env.GEMINI_MODEL || "gemini-3.7-flash";
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const response = await fetchProvider(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       contents: [{ parts: [{ text: buildGenerationPrompt(notes, mode, settings) }] }],
       generationConfig: { responseMimeType: "application/json", temperature: 0.35 },
     }),
-  });
+  }, fetch, 18_000);
   if (!response.ok) throw new Error("AI provider request failed.");
   const body = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const raw = body.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -101,6 +102,7 @@ export async function POST(request: Request) {
       return usageResponse(context, { items: generated.items, source: "ai" });
     }
 
+    if (!smartFallbackAllowed()) throw new ProviderConfigurationError();
     const items = mode === "flashcards" ? localFlashcards(notes, settings) : localQuiz(notes, settings);
     const minimum = Math.min(4, settings.count);
     if (items.length < minimum) {
@@ -118,6 +120,10 @@ export async function POST(request: Request) {
       return context ? usageResponse(context, payload, 400) : Response.json(payload, { status: 400 });
     }
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
+    if (error instanceof ProviderConfigurationError) {
+      const payload = { error: error.message, code: "provider_not_configured" };
+      return context ? usageResponse(context, payload, 503) : Response.json(payload, { status: 503 });
+    }
     const payload = { error: "Something went wrong generating your study material. Try again or shorten your notes.", code: "generation_failed" };
     return context ? usageResponse(context, payload, 500) : Response.json(payload, { status: 500 });
   }

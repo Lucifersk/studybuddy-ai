@@ -6,6 +6,7 @@ import { StudyPersistenceError } from "../../../../../services/studyPersistence.
 import { UsagePersistenceError, claimGenerationChunk, completeGenerationRequest, failGenerationRequest, recordGenerationChunk, reserveGenerationRequest } from "../../../../../services/usagePersistence.ts";
 import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../../../../services/usageRoute.ts";
 import { buildTranscriptUnits, chunkTranscriptUnits, transcriptFingerprint } from "../../../../../utils/lectureChapters.ts";
+import { ProviderConfigurationError } from "../../../../../utils/providerRuntime.ts";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ export async function POST(request: Request, routeContext: RouteContext) {
   } catch (error) {
     if (context && generationRequestId) { try { await failGenerationRequest(context.db, context.actor, generationRequestId); } catch { /* Preserve original failure. */ } }
     if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
-    const status = error instanceof StudyPersistenceError ? error.status : 500;
+    const status = error instanceof StudyPersistenceError ? error.status : error instanceof ProviderConfigurationError ? 503 : 500;
     const message = error instanceof Error ? error.message : "We couldn't create grounded lecture chapters. Existing chapters are unchanged.";
     return context ? usageResponse(context, { error: "lecture_chapters_generation_failed", message }, status) : Response.json({ error: "lecture_chapters_generation_failed", message }, { status });
   }
