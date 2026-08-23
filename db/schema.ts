@@ -1,4 +1,5 @@
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const studySets = sqliteTable("study_sets", {
   id: text("id").primaryKey(),
@@ -126,6 +127,15 @@ export const generationRateWindows = sqliteTable("generation_rate_windows", {
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
   uniqueIndex("generation_rate_actor_window_unique").on(table.actorKey, table.windowStart),
+]);
+
+export const usageAtomicGuards = sqliteTable("usage_atomic_guards", {
+  id: text("id").primaryKey(),
+  rateAllowed: integer("rate_allowed"),
+  quotaAllowed: integer("quota_allowed"),
+}, (table) => [
+  check("usage_atomic_guards_rate_allowed", sql`${table.rateAllowed} IS NULL OR ${table.rateAllowed} = 1`),
+  check("usage_atomic_guards_quota_allowed", sql`${table.quotaAllowed} IS NULL OR ${table.quotaAllowed} = 1`),
 ]);
 
 export const generationRequests = sqliteTable("generation_requests", {

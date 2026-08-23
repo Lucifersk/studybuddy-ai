@@ -152,7 +152,7 @@ async function usageErrorFromDatabase(db: D1DatabaseLike, actor: UsageActor, now
       usage,
     );
   }
-  if (/generation_rate_limit_reached/i.test(message)) {
+  if (/generation_rate_limit_reached|usage_atomic_guards_rate_allowed/i.test(message)) {
     return new UsagePersistenceError("You're generating too quickly. Wait a minute and try again.", "generation_rate_limited", 429, usage);
   }
   return new UsagePersistenceError("Usage tracking is temporarily unavailable. Please try again.", "usage_unavailable", 503, usage);
@@ -161,11 +161,12 @@ async function usageErrorFromDatabase(db: D1DatabaseLike, actor: UsageActor, now
 export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageActor, rawMetadata: GenerationUsageMetadata, now = Date.now()) {
   const metadata = validateGenerationUsageMetadata(rawMetadata);
   const staleBefore = now - GENERATION_RESERVATION_TIMEOUT_MS;
-  await db.prepare(`
-    UPDATE generation_requests
-    SET status = 'failed', active_chunk_index = -1, updated_at = ?
+  const stale = await db.prepare(`
+    SELECT client_request_id
+    FROM generation_requests
     WHERE actor_key = ? AND status = 'reserved' AND updated_at < ?
-  `).bind(now, actor.actorKey, staleBefore).run();
+  `).bind(actor.actorKey, staleBefore).all<{ client_request_id: string }>();
+  for (const request of stale.results) await failGenerationRequest(db, actor, request.client_request_id, now);
 
   const existing = await requestByClientId(db, actor.actorKey, metadata.generationRequestId);
   if (existing) {
@@ -181,16 +182,19 @@ export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageA
   const usageDate = utcUsageDate(now);
   const dailyLimit = PLAN_LIMITS[actor.plan].aiGenerationsPerDay;
   const rateWindowStart = Math.floor(now / GENERATION_RATE_LIMIT.windowMs) * GENERATION_RATE_LIMIT.windowMs;
+  const requestId = existing?.id || crypto.randomUUID();
+  const operationGuardId = `operation:${requestId}:${now}`;
+  const rateGuardId = `rate:${requestId}:${now}`;
+  const quotaGuardId = `quota:${requestId}:${now}`;
   try {
-    if (existing) {
-      await db.prepare(`
+    const requestStatement = existing
+      ? db.prepare(`
         UPDATE generation_requests
         SET plan = ?, daily_limit = ?, rate_limit = ?, rate_window_start = ?, usage_date = ?,
           status = 'reserved', active_chunk_index = -1, updated_at = ?
         WHERE id = ? AND status = 'failed'
-      `).bind(actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests, rateWindowStart, usageDate, now, existing.id).run();
-    } else {
-      await db.prepare(`
+      `).bind(actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests, rateWindowStart, usageDate, now, existing.id)
+      : db.prepare(`
         INSERT INTO generation_requests (
           id, actor_key, client_request_id, user_id, guest_id, generation_type, source_type,
           plan, daily_limit, rate_limit, rate_window_start, usage_date, status, chunk_count,
@@ -198,11 +202,41 @@ export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageA
           counts_toward_quota, page_count, model, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, 0, -1, 0, 'pending', 0, ?, NULL, ?, ?)
       `).bind(
-        crypto.randomUUID(), actor.actorKey, metadata.generationRequestId, actor.userId, actor.guestId,
+        requestId, actor.actorKey, metadata.generationRequestId, actor.userId, actor.guestId,
         metadata.generationType, metadata.sourceType, actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests,
         rateWindowStart, usageDate, metadata.chunkCount, metadata.pageCount, now, now,
-      ).run();
-    }
+      );
+    await db.batch([
+      requestStatement,
+      db.prepare(`
+        INSERT INTO usage_atomic_guards (id, rate_allowed, quota_allowed)
+        VALUES (?, NULL, CASE WHEN changes() = 1 THEN 1 ELSE 0 END)
+      `).bind(operationGuardId),
+      db.prepare(`
+        INSERT INTO generation_rate_windows (id, actor_key, window_start, request_count, updated_at)
+        VALUES (?, ?, ?, 1, ?)
+        ON CONFLICT (actor_key, window_start) DO UPDATE SET
+          request_count = request_count + 1, updated_at = excluded.updated_at
+        WHERE request_count < ?
+      `).bind(`${actor.actorKey}:${rateWindowStart}`, actor.actorKey, rateWindowStart, now, GENERATION_RATE_LIMIT.requests),
+      db.prepare(`
+        INSERT INTO usage_atomic_guards (id, rate_allowed, quota_allowed)
+        VALUES (?, CASE WHEN changes() = 1 THEN 1 ELSE 0 END, NULL)
+      `).bind(rateGuardId),
+      db.prepare(`
+        INSERT INTO usage_daily_counters (id, actor_key, usage_date, plan, used_count, reserved_count, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, 1, ?, ?)
+        ON CONFLICT (actor_key, usage_date) DO UPDATE SET
+          plan = excluded.plan, reserved_count = reserved_count + 1, updated_at = excluded.updated_at
+        WHERE used_count + reserved_count < ?
+      `).bind(`${actor.actorKey}:${usageDate}`, actor.actorKey, usageDate, actor.plan, now, now, dailyLimit),
+      db.prepare(`
+        INSERT INTO usage_atomic_guards (id, rate_allowed, quota_allowed)
+        VALUES (?, NULL, CASE WHEN changes() = 1 THEN 1 ELSE 0 END)
+      `).bind(quotaGuardId),
+      db.prepare(`DELETE FROM usage_atomic_guards WHERE id IN (?, ?, ?)`)
+        .bind(operationGuardId, rateGuardId, quotaGuardId),
+    ]);
   } catch (error) {
     throw await usageErrorFromDatabase(db, actor, now, error);
   }
@@ -270,11 +304,21 @@ export async function recordGenerationChunk(
 }
 
 export async function failGenerationRequest(db: D1DatabaseLike, actor: UsageActor, clientRequestId: string, now = Date.now()) {
-  await db.prepare(`
-    UPDATE generation_requests
-    SET status = 'failed', active_chunk_index = -1, updated_at = ?
-    WHERE actor_key = ? AND client_request_id = ? AND status = 'reserved'
-  `).bind(now, actor.actorKey, clientRequestId).run();
+  await db.batch([
+    db.prepare(`
+      UPDATE generation_requests
+      SET status = 'failed', active_chunk_index = -1, updated_at = ?
+      WHERE actor_key = ? AND client_request_id = ? AND status = 'reserved'
+    `).bind(now, actor.actorKey, clientRequestId),
+    db.prepare(`
+      UPDATE usage_daily_counters
+      SET reserved_count = MAX(reserved_count - 1, 0), updated_at = ?
+      WHERE changes() = 1 AND (actor_key, usage_date) = (
+        SELECT actor_key, usage_date FROM generation_requests
+        WHERE actor_key = ? AND client_request_id = ?
+      )
+    `).bind(now, actor.actorKey, clientRequestId),
+  ]);
 }
 
 export async function completeGenerationRequest(db: D1DatabaseLike, actor: UsageActor, clientRequestId: string, now = Date.now()) {
@@ -286,10 +330,31 @@ export async function completeGenerationRequest(db: D1DatabaseLike, actor: Usage
     throw new UsagePersistenceError("Generation is not ready to complete.", "generation_not_ready", 409);
   }
   const countsTowardQuota = current.internal_ai_requests > 0;
-  await db.prepare(`
-    UPDATE generation_requests
-    SET status = 'succeeded', counts_toward_quota = ?, updated_at = ?
-    WHERE id = ? AND status = 'reserved' AND active_chunk_index = -1 AND completed_chunks = chunk_count
-  `).bind(countsTowardQuota ? 1 : 0, now, current.id).run();
+  await db.batch([
+    db.prepare(`
+      UPDATE generation_requests
+      SET status = 'succeeded', counts_toward_quota = ?, updated_at = ?
+      WHERE id = ? AND status = 'reserved' AND active_chunk_index = -1 AND completed_chunks = chunk_count
+    `).bind(countsTowardQuota ? 1 : 0, now, current.id),
+    db.prepare(`
+      UPDATE usage_daily_counters
+      SET reserved_count = MAX(reserved_count - 1, 0),
+        used_count = used_count + CASE WHEN ? = 1 THEN 1 ELSE 0 END,
+        plan = ?, updated_at = ?
+      WHERE changes() = 1 AND actor_key = ? AND usage_date = ?
+    `).bind(countsTowardQuota ? 1 : 0, current.plan, now, actor.actorKey, current.usage_date),
+    db.prepare(`
+      INSERT INTO usage_events (
+        id, actor_key, user_id, guest_id, request_id, generation_type, source_type,
+        plan, generation_source, successful, counts_toward_quota, chunk_count,
+        internal_ai_requests, page_count, model, created_at
+      )
+      SELECT 'usage:' || id, actor_key, user_id, guest_id, id, generation_type, source_type,
+        plan, generation_source, 1, counts_toward_quota, chunk_count,
+        internal_ai_requests, page_count, model, ?
+      FROM generation_requests WHERE id = ? AND status = 'succeeded'
+      ON CONFLICT (request_id) DO NOTHING
+    `).bind(now, current.id),
+  ]);
   return { usage: await getUsageSummary(db, actor, now), duplicate: false };
 }

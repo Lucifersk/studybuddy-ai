@@ -61,6 +61,7 @@ const MIGRATIONS = [
   "0002_perpetual_ghost_rider.sql",
   "0003_equal_captain_marvel.sql",
   "0004_amused_the_leader.sql",
+  "0005_brave_morph.sql",
 ];
 
 async function createDatabase() {
@@ -190,6 +191,23 @@ test("chunk claims prevent duplicate concurrent work", async () => {
   );
   const row = db.sqlite.prepare("SELECT status, active_chunk_index FROM generation_requests").get();
   assert.deepEqual({ ...row }, { status: "reserved", active_chunk_index: 0 });
+});
+
+test("atomic reservations never exceed the final remaining quota slot", async () => {
+  const db = await createDatabase();
+  const actor = actorForGuest("guest-final-slot-race");
+  const now = Date.UTC(2026, 7, 23, 12, 30);
+  await successfulAiGeneration(db, actor, "request_race_used_1", now - 122_000);
+  await successfulAiGeneration(db, actor, "request_race_used_2", now - 61_000);
+  const attempts = await Promise.allSettled([
+    reserveGenerationRequest(db, actor, metadata("request_race_candidate_a"), now),
+    reserveGenerationRequest(db, actor, metadata("request_race_candidate_b"), now),
+  ]);
+  assert.equal(attempts.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(attempts.filter((result) => result.status === "rejected" && result.reason instanceof UsagePersistenceError && result.reason.code === "usage_limit_reached").length, 1);
+  const summary = await getUsageSummary(db, actor, now + 1);
+  assert.deepEqual({ used: summary.used, reserved: summary.reserved, remaining: summary.remaining }, { used: 2, reserved: 1, remaining: 0 });
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) count FROM generation_requests WHERE status = 'reserved'").get().count, 1);
 });
 
 test("burst rate limit blocks the sixth new generation in one minute", async () => {
