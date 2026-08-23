@@ -7,6 +7,7 @@ import { loadQuizAttemptRequest, loadStudySetRequest, PersistenceRequestError, s
 import { labelForDifficulty, labelForExamType, labelForSubject } from "../utils/generationSettings";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
+import { FlashcardExportMenu } from "./FlashcardExportMenu";
 import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
 import { StudySetActions } from "./StudySetActions";
@@ -118,6 +119,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
               {studySet.review.readyCount > 0 ? <a className="primary-button link-button" href={`/review?studySet=${encodeURIComponent(studySetId)}`}>Review Due Cards ({studySet.review.readyCount}) <span>→</span></a> : <button className="primary-button" disabled>No cards due right now</button>}
               <button className="secondary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Study All Flashcards</button>
               <button className="secondary-button" disabled={!studySet.quiz.length} onClick={retryQuiz}>Take quiz</button>
+              <FlashcardExportMenu title={studySet.studySet.title} flashcards={studySet.flashcards} />
               {studySet.latestAttempt && <a className="text-link" href={`/study/${encodeURIComponent(studySetId)}?attempt=${encodeURIComponent(studySet.latestAttempt.id)}`}>View latest result</a>}
             </div>
             <div className="detail-management"><span>Manage this study set</span><StudySetActions variant="buttons" studySetId={studySetId} title={studySet.studySet.title} signInPath={signInPath} onRenamed={renamed} onDeleted={() => window.location.assign("/dashboard?deleted=1")} /></div>

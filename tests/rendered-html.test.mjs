@@ -144,6 +144,28 @@ test("wires Phase 2H scheduled review through protected routes, deterministic lo
   assert.match(migration, /ON DELETE cascade/);
 });
 
+test("wires Phase 2I exports to secured loaded decks without AI or scheduling changes", async () => {
+  const [savedApp, exportMenu, exporter, detailRoute] = await Promise.all([
+    readFile(new URL("../app/components/SavedStudySetApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/FlashcardExportMenu.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/utils/exportFlashcards.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/study-sets/[id]/route.ts", import.meta.url), "utf8"),
+  ]);
+
+  assert.match(savedApp, /FlashcardExportMenu/);
+  assert.match(savedApp, /flashcards=\{studySet\.flashcards\}/);
+  assert.match(exportMenu, /Export as CSV/);
+  assert.match(exportMenu, /Export for Anki/);
+  assert.match(exportMenu, /Preparing export/);
+  assert.match(exportMenu, /No flashcards to export/);
+  assert.match(exporter, /URL\.createObjectURL/);
+  assert.match(exporter, /URL\.revokeObjectURL/);
+  assert.match(exporter, /#separator:Tab/);
+  assert.match(exporter, /#columns:Front\\tBack/);
+  assert.match(detailRoute, /authenticatedPersistenceContext/);
+  assert.doesNotMatch(`${exportMenu}\n${exporter}`, /Gemini|aiClient|nextReviewAt|easeFactor|review history/i);
+});
+
 test("keeps auth identity server-side and preserves local study state across auth redirects", async () => {
   const [page, auth, app] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),

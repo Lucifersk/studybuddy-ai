@@ -259,6 +259,7 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
   assert.equal(createPdf.status, 201);
   const pdfSetId = (await createPdf.json()).studySetId;
   const pdfRead = await request(`/api/study-sets/${pdfSetId}`, { identity: userA });
+  assert.equal((await request(`/api/study-sets/${pdfSetId}`, { identity: userB })).status, 404, "another user must not load a deck for export");
   const pdfSet = await pdfRead.json();
   assert.equal(pdfSet.studySet.sourceFileName, "Physics revision.pdf");
   assert.equal(pdfSet.studySet.sourcePageCount, 80);
@@ -287,6 +288,7 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
 
   const removePdf = await request(`/api/study-sets/${pdfSetId}`, { identity: userA, method: "DELETE" });
   assert.equal(removePdf.status, 204);
+  assert.equal((await request(`/api/study-sets/${pdfSetId}`, { identity: userA })).status, 404, "deleted decks must not remain exportable");
   assert.equal(database.count("flashcards"), 0);
   assert.equal(database.count("flashcard_review_states"), 0);
 });
