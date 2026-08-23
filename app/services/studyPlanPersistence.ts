@@ -26,6 +26,7 @@ function parseJson<T>(value: string | null, fallback: T): T { try { return value
 function taskAction(task: Pick<StudyPlanTask, "id" | "type" | "studySetId" | "lectureId" | "chapterId" | "status">) {
   if (task.status === "unavailable") return { actionHref: null, actionLabel: null };
   if (task.type === "flashcard_review" && task.studySetId) return { actionHref: `/review?studySet=${encodeURIComponent(task.studySetId)}&planTask=${encodeURIComponent(task.id)}`, actionLabel: "Start Review" };
+  if (task.type === "mistake_review") return { actionHref: `/mistakes?review=1&planTask=${encodeURIComponent(task.id)}`, actionLabel: "Fix Mistakes" };
   if (task.type === "quiz" && task.studySetId) return { actionHref: `/study/${encodeURIComponent(task.studySetId)}?planTask=${encodeURIComponent(task.id)}`, actionLabel: "Take Quiz" };
   if (task.type === "adaptive_practice" && task.studySetId) return { actionHref: `/adaptive?scope=study_set&studySet=${encodeURIComponent(task.studySetId)}&planTask=${encodeURIComponent(task.id)}`, actionLabel: "Practice Now" };
   if ((task.type === "lecture_chapter" || task.type === "ask_buddy") && task.lectureId) return { actionHref: `/lecture/${encodeURIComponent(task.lectureId)}${task.type === "ask_buddy" ? "?tab=tutor" : ""}`, actionLabel: task.type === "ask_buddy" ? "Ask Buddy" : "Open Lecture" };
@@ -58,16 +59,17 @@ async function sourcesForUser(db: D1DatabaseLike, userId: string): Promise<Study
 }
 
 async function plannerEvidence(db: D1DatabaseLike, userId: string, selected: string[] | null, now: number) {
-  const [insights, content, due] = await Promise.all([
+  const [insights, content, due, mistakes] = await Promise.all([
     getLearningInsights(db, userId, now),
     db.prepare("SELECT s.id, EXISTS(SELECT 1 FROM quiz_questions q WHERE q.study_set_id = s.id) has_quiz FROM study_sets s WHERE s.user_id = ?").bind(userId).all<{ id: string; has_quiz: number }>(),
     db.prepare(`SELECT s.id study_set_id, s.title, COUNT(*) due_count FROM flashcard_review_states rs INNER JOIN flashcards f ON f.id = rs.flashcard_id INNER JOIN study_sets s ON s.id = f.study_set_id WHERE rs.user_id = ? AND s.user_id = ? AND rs.next_review_at IS NOT NULL AND rs.next_review_at <= ? GROUP BY s.id, s.title`).bind(userId, userId, now).all<{ study_set_id: string; title: string; due_count: number }>(),
+    db.prepare(`SELECT COUNT(*) unresolved_count,SUM(CASE WHEN mistake_count>1 THEN 1 ELSE 0 END) repeated_count FROM mistake_records WHERE user_id=? AND status<>'resolved' ${selected?.length ? `AND (study_set_id IS NULL OR study_set_id IN (${selected.map(() => "?").join(",")}))` : ""}`).bind(userId, ...(selected || [])).first<{ unresolved_count: number; repeated_count: number }>(),
   ]);
   const selectedSet = selected ? new Set(selected) : null;
   const hasQuiz = new Map(content.results.map((row) => [row.id, Boolean(row.has_quiz)]));
   const topics: PlannerTopic[] = insights.topics.filter((topic) => !selectedSet || (topic.studySetId ? selectedSet.has(topic.studySetId) : false)).map((topic) => ({ key: topic.key, title: topic.title, status: topic.status, score: topic.score, trend: topic.trend, studySetId: topic.studySetId, lectureId: topic.lectureId, chapterId: topic.chapterId, hasQuiz: topic.studySetId ? hasQuiz.get(topic.studySetId) || false : false }));
   const dueGroups: PlannerDueGroup[] = due.results.filter((row) => !selectedSet || selectedSet.has(row.study_set_id)).map((row) => ({ studySetId: row.study_set_id, title: row.title, dueCount: Number(row.due_count) }));
-  return { topics, dueGroups, weakTopicCount: topics.filter((topic) => topic.status === "needs_review" || topic.status === "developing").length, dueCardCount: dueGroups.reduce((sum, group) => sum + group.dueCount, 0) };
+  return { topics, dueGroups, mistakes: { unresolvedCount: Number(mistakes?.unresolved_count || 0), repeatedCount: Number(mistakes?.repeated_count || 0) }, weakTopicCount: topics.filter((topic) => topic.status === "needs_review" || topic.status === "developing").length, dueCardCount: dueGroups.reduce((sum, group) => sum + group.dueCount, 0) };
 }
 
 async function validateSelectedSources(db: D1DatabaseLike, userId: string, selected: string[] | null) {
@@ -101,9 +103,9 @@ export async function createStudyPlan(db: D1DatabaseLike, userId: string, raw: u
   const input = parseStudyPlanInput(raw);
   await validateSelectedSources(db, userId, input.selectedStudySetIds);
   const evidence = await plannerEvidence(db, userId, input.selectedStudySetIds, now);
-  if (!evidence.topics.length && !evidence.dueGroups.length) throw new StudyPersistenceError("Add at least one saved study set before creating a plan.", 400);
+  if (!evidence.topics.length && !evidence.dueGroups.length && !evidence.mistakes.unresolvedCount) throw new StudyPersistenceError("Add at least one saved study set before creating a plan.", 400);
   const planId = crypto.randomUUID();
-  const drafts = buildStudyPlanDays({ today: input.today, examDate: input.examDate, defaultDailyMinutes: input.defaultDailyMinutes, availability: input.weeklyAvailability, topics: evidence.topics, dueGroups: evidence.dueGroups });
+  const drafts = buildStudyPlanDays({ today: input.today, examDate: input.examDate, defaultDailyMinutes: input.defaultDailyMinutes, availability: input.weeklyAvailability, topics: evidence.topics, dueGroups: evidence.dueGroups, mistakes: evidence.mistakes });
   await db.batch([
     db.prepare("UPDATE study_plans SET status = 'archived', updated_at = ? WHERE user_id = ? AND status = 'active'").bind(now, userId),
     db.prepare("INSERT INTO study_plans (id, user_id, title, mode, exam_date, status, default_daily_minutes, weekly_availability_json, selected_study_set_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)").bind(planId, userId, input.title, input.mode, input.examDate, input.defaultDailyMinutes, JSON.stringify(input.weeklyAvailability), input.selectedStudySetIds ? JSON.stringify(input.selectedStudySetIds) : null, now, now),
@@ -164,6 +166,14 @@ export async function completeStudyPlanTaskForActivity(db: D1DatabaseLike, userI
   return true;
 }
 
+export async function completeStudyPlanTaskByType(db: D1DatabaseLike, userId: string, taskId: unknown, expectedType: "mistake_review", now = Date.now()) {
+  if (typeof taskId !== "string" || !ID_PATTERN.test(taskId)) return false;
+  const task = await db.prepare("SELECT id FROM study_plan_tasks WHERE id=? AND user_id=? AND task_type=? AND status='pending' AND plan_id IN (SELECT id FROM study_plans WHERE user_id=? AND status='active') LIMIT 1").bind(taskId, userId, expectedType, userId).first<{ id: string }>();
+  if (!task) return false;
+  await updateStudyPlanTask(db, userId, task.id, { status: "completed" }, now);
+  return true;
+}
+
 export async function archiveStudyPlan(db: D1DatabaseLike, userId: string, planId: string, now = Date.now()) {
   if (!ID_PATTERN.test(planId)) throw new StudyPersistenceError("Study plan not found.", 404);
   const result = await db.prepare("UPDATE study_plans SET status = 'archived', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'active'").bind(now, planId, userId).run() as { meta?: { changes?: number } };
@@ -184,7 +194,7 @@ export async function rebalanceStudyPlan(db: D1DatabaseLike, userId: string, tod
   const evidence = await plannerEvidence(db, userId, selected, now);
   const tomorrow = new Date(`${today}T00:00:00Z`); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1); const start = tomorrow.toISOString().slice(0, 10);
   if (plan.exam_date && planDaysBetween(start, plan.exam_date) < 0) return { planId: plan.id, rebalanced: false };
-  const drafts = buildStudyPlanDays({ today: start, examDate: plan.exam_date, defaultDailyMinutes: plan.default_daily_minutes, availability: parseJson(plan.weekly_availability_json, normalizeAvailability(plan.default_daily_minutes)), topics: evidence.topics, dueGroups: evidence.dueGroups });
+  const drafts = buildStudyPlanDays({ today: start, examDate: plan.exam_date, defaultDailyMinutes: plan.default_daily_minutes, availability: parseJson(plan.weekly_availability_json, normalizeAvailability(plan.default_daily_minutes)), topics: evidence.topics, dueGroups: evidence.dueGroups, mistakes: evidence.mistakes });
   await db.batch([
     db.prepare("DELETE FROM study_plan_tasks WHERE plan_id = ? AND user_id = ? AND status = 'pending' AND plan_day_id IN (SELECT id FROM study_plan_days WHERE plan_id = ? AND user_id = ? AND plan_date > ?)").bind(plan.id, userId, plan.id, userId, today),
     db.prepare("DELETE FROM study_plan_days WHERE plan_id = ? AND user_id = ? AND plan_date > ? AND NOT EXISTS (SELECT 1 FROM study_plan_tasks t WHERE t.plan_day_id = study_plan_days.id)").bind(plan.id, userId, today),

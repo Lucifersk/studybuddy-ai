@@ -200,7 +200,7 @@ export const studyPlanTasks = sqliteTable("study_plan_tasks", {
   planDayId: text("plan_day_id").notNull().references(() => studyPlanDays.id, { onDelete: "cascade" }),
   planId: text("plan_id").notNull().references(() => studyPlans.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull(),
-  taskType: text("task_type", { enum: ["flashcard_review", "topic_review", "quiz", "lecture_chapter", "ask_buddy", "recap"] }).notNull(),
+  taskType: text("task_type", { enum: ["flashcard_review", "mistake_review", "topic_review", "quiz", "adaptive_practice", "lecture_chapter", "ask_buddy", "recap"] }).notNull(),
   title: text("title").notNull(),
   reason: text("reason").notNull(),
   estimatedMinutes: integer("estimated_minutes").notNull(),
@@ -343,6 +343,62 @@ export const quizAnswers = sqliteTable("quiz_answers", {
 }, (table) => [
   uniqueIndex("quiz_answers_attempt_question_unique").on(table.attemptId, table.questionId),
 ]);
+
+export const mistakeRecords = sqliteTable("mistake_records", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  dedupeKey: text("dedupe_key").notNull(),
+  studySetId: text("study_set_id").references(() => studySets.id, { onDelete: "cascade" }),
+  lectureId: text("lecture_id").references(() => lectures.id, { onDelete: "cascade" }),
+  chapterId: text("chapter_id").references(() => lectureChapters.id, { onDelete: "cascade" }),
+  sourceQuestionId: text("source_question_id").references(() => quizQuestions.id, { onDelete: "set null" }),
+  sourceFlashcardId: text("source_flashcard_id").references(() => flashcards.id, { onDelete: "set null" }),
+  sourceConversationId: text("source_conversation_id").references(() => lectureConversations.id, { onDelete: "set null" }),
+  topicKey: text("topic_key").notNull(),
+  topicTitle: text("topic_title").notNull(),
+  sourceType: text("source_type", { enum: ["quiz_incorrect", "adaptive_incorrect", "adaptive_skipped", "flashcard_again", "flashcard_repeated_hard", "misconception", "teach_back_gap"] }).notNull(),
+  prompt: text("prompt").notNull(),
+  userAnswer: text("user_answer"),
+  correctAnswer: text("correct_answer"),
+  explanation: text("explanation"),
+  difficulty: text("difficulty", { enum: ["easy", "medium", "hard"] }),
+  status: text("status", { enum: ["unresolved", "reviewing", "improving", "resolved"] }).notNull().default("unresolved"),
+  mistakeCount: integer("mistake_count").notNull().default(1),
+  successfulReviewCount: integer("successful_review_count").notNull().default(0),
+  successfulStreak: integer("successful_streak").notNull().default(0),
+  confusedReviewCount: integer("confused_review_count").notNull().default(0),
+  firstSeenAt: integer("first_seen_at").notNull(),
+  lastSeenAt: integer("last_seen_at").notNull(),
+  nextReviewAt: integer("next_review_at"),
+  resolvedAt: integer("resolved_at"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("mistake_records_user_dedupe_unique").on(table.userId, table.dedupeKey),
+  index("mistake_records_user_status_seen_idx").on(table.userId, table.status, table.lastSeenAt),
+  index("mistake_records_user_source_seen_idx").on(table.userId, table.sourceType, table.lastSeenAt),
+  index("mistake_records_user_topic_status_idx").on(table.userId, table.topicKey, table.status),
+]);
+
+export const mistakeReviewEvents = sqliteTable("mistake_review_events", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  mistakeId: text("mistake_id").notNull().references(() => mistakeRecords.id, { onDelete: "cascade" }),
+  clientReviewKey: text("client_review_key").notNull(),
+  rating: text("rating", { enum: ["still_confused", "getting_better", "got_it"] }).notNull(),
+  previousStatus: text("previous_status", { enum: ["unresolved", "reviewing", "improving", "resolved"] }).notNull(),
+  newStatus: text("new_status", { enum: ["unresolved", "reviewing", "improving", "resolved"] }).notNull(),
+  reviewedAt: integer("reviewed_at").notNull(),
+}, (table) => [
+  uniqueIndex("mistake_reviews_user_client_unique").on(table.userId, table.clientReviewKey),
+  index("mistake_reviews_mistake_reviewed_idx").on(table.mistakeId, table.reviewedAt),
+]);
+
+export const mistakeBackfills = sqliteTable("mistake_backfills", {
+  userId: text("user_id").primaryKey(),
+  cutoffAt: integer("cutoff_at").notNull(),
+  completedAt: integer("completed_at").notNull(),
+});
 
 export const adaptivePracticeSessions = sqliteTable("adaptive_practice_sessions", {
   id: text("id").primaryKey(),

@@ -157,6 +157,11 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
               </div>
               {data.review.sessionCardCount > 0 ? <Link className="primary-button link-button" href="/review">Start Review <span>→</span></Link> : <span className="daily-review-done">✓ Done for now</span>}
             </section>
+            <section className="mistakes-dashboard-card" aria-labelledby="mistakes-dashboard-heading">
+              <div><span className="step-label">Smart Review</span><h2 id="mistakes-dashboard-heading">Mistakes to Fix</h2><p>{data.mistakes?.unresolved ? <><b>{data.mistakes.unresolved} unresolved</b> · {data.mistakes.repeated} repeated concept{data.mistakes.repeated === 1 ? "" : "s"}</> : "No unresolved mistakes yet. Buddy will add them automatically as you practice."}</p></div>
+              {data.mistakes?.top.length ? <ul>{data.mistakes.top.map((item) => <li key={item.id}><span><b>{item.topicTitle}</b><small>{item.prompt}</small></span>{item.mistakeCount > 1 && <em>{item.mistakeCount}×</em>}</li>)}</ul> : <span className="mistake-positive">✓ Keep going</span>}
+              <Link className="primary-button link-button" href="/mistakes">{data.mistakes?.unresolved ? "Fix My Mistakes" : "Open Notebook"} <span>→</span></Link>
+            </section>
             <div className="progress-summary" aria-label="Study progress">
               <article><small>Study sets</small><b>{data.progress.totalStudySets}</b></article>
               <article><small>Lectures</small><b>{data.progress.totalLectures}</b></article>

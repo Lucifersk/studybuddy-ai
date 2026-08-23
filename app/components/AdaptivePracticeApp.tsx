@@ -26,7 +26,7 @@ function querySetup() {
   return { scopeType: (scope === "study_set" || scope === "lecture" || scope === "chapter" || scope === "mixed" ? scope : "weak_topics") as AdaptiveScopeType, studySetId: params.get("studySet"), lectureId: params.get("lecture"), chapterId: params.get("chapter"), topicKey: params.get("topicKey"), planTaskId: params.get("planTask") };
 }
 function guestCandidate(question: QuizQuestion, index: number, difficulty: Difficulty, title: string): AdaptiveCandidate {
-  return { id: `guest-${index}`, topicKey: "guest:current", topicTitle: title, difficulty, question: question.question, options: question.options, correctIndex: question.correctIndex, explanation: `The study material supports “${question.options[question.correctIndex]}” as the correct answer.`, hint: "Look for the statement that most directly connects the key terms.", studySetId: null, lectureId: null, chapterId: null, usedCount: 0, lastUsedAt: null, masteryStatus: "insufficient_data" };
+  return { id: `guest-${index}`, topicKey: "guest:current", topicTitle: title, difficulty, question: question.question, options: question.options, correctIndex: question.correctIndex, explanation: `The study material supports “${question.options[question.correctIndex]}” as the correct answer.`, hint: "Look for the statement that most directly connects the key terms.", studySetId: null, lectureId: null, chapterId: null, usedCount: 0, lastUsedAt: null, masteryStatus: "insufficient_data", unresolvedMistakeCount: 0 };
 }
 function guestSummary(events: AdaptivePerformance[], bank: AdaptiveCandidate[]): AdaptiveSummary {
   const correct = events.filter((event) => event.result === "correct").length;

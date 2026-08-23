@@ -63,6 +63,7 @@ export type DashboardData = {
   };
   learningInsights?: LearningInsightsSummary;
   todayPlan?: StudyPlanTodaySummary | null;
+  mistakes?: { unresolved: number; repeated: number; top: Array<{ id: string; topicTitle: string; prompt: string; mistakeCount: number }> };
 };
 
 export type ReviewFlashcard = Flashcard & {

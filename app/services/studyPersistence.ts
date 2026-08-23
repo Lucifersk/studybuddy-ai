@@ -4,6 +4,7 @@ import type { LectureStudyFocus } from "./lectureStudyTypes.ts";
 import { createDefaultGenerationSettings, parseStoredGenerationSettings } from "../utils/generationSettings.ts";
 import { calculateNextReview, DAILY_NEW_CARD_LIMIT, localDayBounds, REVIEW_SESSION_LIMIT } from "../utils/spacedRepetition.ts";
 import { transcriptFingerprint } from "../utils/lectureChapters.ts";
+import { mistakeFailureStatement, mistakeSuccessStatement } from "./mistakeCapture.ts";
 
 export type D1PreparedStatementLike = {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -118,6 +119,13 @@ type ReviewStateRow = {
   incorrect_reviews: number;
   created_at: number;
   updated_at: number;
+  question?: string;
+  answer?: string;
+  study_set_id?: string;
+  study_set_title?: string;
+  lecture_id?: string | null;
+  chapter_id?: string | null;
+  hard_count?: number;
 };
 
 type ReviewCardRow = ReviewStateRow & {
@@ -830,10 +838,14 @@ export async function saveFlashcardReview(db: D1DatabaseLike, userId: string, ra
   }
 
   const current = await db.prepare(`
-    SELECT rs.*
+    SELECT rs.*, f.question, f.answer, s.id study_set_id, s.title study_set_title,
+      COALESCE(cs.lecture_id,ls.lecture_id) lecture_id, cs.chapter_id,
+      (SELECT COUNT(*) FROM flashcard_review_events prior WHERE prior.user_id=rs.user_id AND prior.flashcard_id=rs.flashcard_id AND prior.rating='hard') hard_count
     FROM flashcard_review_states rs
     INNER JOIN flashcards f ON f.id = rs.flashcard_id
     INNER JOIN study_sets s ON s.id = f.study_set_id
+    LEFT JOIN chapter_study_sets cs ON cs.study_set_id=s.id AND cs.user_id=s.user_id
+    LEFT JOIN lecture_study_sets ls ON ls.study_set_id=s.id AND ls.user_id=s.user_id
     WHERE rs.flashcard_id = ? AND rs.user_id = ? AND s.user_id = ?
     LIMIT 1
   `).bind(input.flashcardId, userId, userId).first<ReviewStateRow>();
@@ -855,6 +867,9 @@ export async function saveFlashcardReview(db: D1DatabaseLike, userId: string, ra
     db.prepare("UPDATE flashcard_review_states SET status = ?, ease_factor = ?, interval_days = ?, repetitions = ?, last_reviewed_at = ?, next_review_at = ?, total_reviews = ?, correct_reviews = ?, incorrect_reviews = ?, updated_at = ? WHERE flashcard_id = ? AND user_id = ?")
       .bind(next.status, next.easeFactor, next.intervalDays, next.repetitions, next.lastReviewedAt, next.nextReviewAt, next.totalReviews, next.correctReviews, next.incorrectReviews, reviewedAt, input.flashcardId, userId),
   ];
+  const topicKey = current.chapter_id ? `chapter:${current.chapter_id}` : current.lecture_id ? `lecture:${current.lecture_id}` : `study-set:${current.study_set_id}`;
+  if (input.rating === "again" || (input.rating === "hard" && Number(current.hard_count || 0) >= 1)) statements.push(mistakeFailureStatement(db, userId, { dedupeKey: `flashcard:${input.flashcardId}`, studySetId: current.study_set_id, lectureId: current.lecture_id, chapterId: current.chapter_id, sourceFlashcardId: input.flashcardId, topicKey, topicTitle: current.study_set_title || "Flashcard", sourceType: input.rating === "again" ? "flashcard_again" : "flashcard_repeated_hard", prompt: current.question || "Flashcard", userAnswer: input.rating === "again" ? "Rated Again" : "Rated Hard repeatedly", correctAnswer: current.answer || null }, reviewedAt));
+  if (input.rating === "good" || input.rating === "easy") statements.push(mistakeSuccessStatement(db, userId, `flashcard:${input.flashcardId}`, reviewedAt));
   try {
     await db.batch(statements);
     return { eventId, flashcardId: input.flashcardId, rating: input.rating, previousIntervalDays: Number(current.interval_days), newIntervalDays: next.intervalDays, reviewedAt, nextReviewAt: next.nextReviewAt, duplicate: false };
@@ -937,8 +952,13 @@ export async function saveQuizAttempt(db: D1DatabaseLike, userId: string, rawInp
     .bind(userId, input.clientAttemptKey).first<AttemptRow>();
   if (existing) return { attemptId: existing.id, score: existing.score, totalQuestions: existing.total_questions, percentage: existing.percentage, completedAt: existing.completed_at, duplicate: true };
 
-  const questions = await db.prepare("SELECT q.id, q.correct_index, q.position FROM quiz_questions q INNER JOIN study_sets s ON s.id = q.study_set_id WHERE q.study_set_id = ? AND s.user_id = ? ORDER BY q.position ASC")
-    .bind(input.studySetId, userId).all<{ id: string; correct_index: number; position: number }>();
+  const questions = await db.prepare(`SELECT q.id,q.question,q.options_json,q.correct_index,q.position,s.title,
+      COALESCE(cs.lecture_id,ls.lecture_id) lecture_id,cs.chapter_id
+    FROM quiz_questions q INNER JOIN study_sets s ON s.id=q.study_set_id
+    LEFT JOIN chapter_study_sets cs ON cs.study_set_id=s.id AND cs.user_id=s.user_id
+    LEFT JOIN lecture_study_sets ls ON ls.study_set_id=s.id AND ls.user_id=s.user_id
+    WHERE q.study_set_id=? AND s.user_id=? ORDER BY q.position ASC`)
+    .bind(input.studySetId, userId).all<{ id: string; question: string; options_json: string; correct_index: number; position: number; title: string; lecture_id: string | null; chapter_id: string | null }>();
   if (!questions.results.length) {
     await ownedStudySet(db, userId, input.studySetId);
     throw new StudyPersistenceError("This study set does not contain a saved quiz.", 400);
@@ -958,6 +978,12 @@ export async function saveQuizAttempt(db: D1DatabaseLike, userId: string, rawInp
     ...questions.results.map((question, index) => db.prepare("INSERT INTO quiz_answers (id, attempt_id, question_id, selected_index, was_correct) VALUES (?, ?, ?, ?, ?)")
       .bind(crypto.randomUUID(), attemptId, question.id, input.answers[index], input.answers[index] === question.correct_index ? 1 : 0)),
   ];
+  for (const [index, question] of questions.results.entries()) {
+    const selected = input.answers[index];
+    if (selected === question.correct_index) { statements.push(mistakeSuccessStatement(db, userId, `quiz:${question.id}`, completedAt)); continue; }
+    const choices = parseOptions(question.options_json); const topicKey = question.chapter_id ? `chapter:${question.chapter_id}` : question.lecture_id ? `lecture:${question.lecture_id}` : `study-set:${input.studySetId}`;
+    statements.push(mistakeFailureStatement(db, userId, { dedupeKey: `quiz:${question.id}`, studySetId: input.studySetId, lectureId: question.lecture_id, chapterId: question.chapter_id, sourceQuestionId: question.id, topicKey, topicTitle: question.title, sourceType: "quiz_incorrect", prompt: question.question, userAnswer: choices[selected] || "No answer", correctAnswer: choices[question.correct_index] || null }, completedAt));
+  }
   try {
     await db.batch(statements);
     return { attemptId, score, totalQuestions, percentage, completedAt, duplicate: false };

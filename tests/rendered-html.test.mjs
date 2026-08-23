@@ -94,6 +94,18 @@ test("wires separate Adaptive Practice sessions, analytics, usage, and responsiv
   assert.match(styles, /adaptive-question-card/); assert.match(styles, /@media \(max-width: 640px\)/); assert.match(standardQuiz, /Submit quiz/);
 });
 
+test("protects and wires Phase 3I Smart Review and Mistake Notebook", async () => {
+  const guest = await render(undefined, "/mistakes"); assert.ok([302, 303, 307, 308].includes(guest.status)); assert.match(guest.headers.get("location") ?? "", /return_to=%2Fmistakes/);
+  const page = await render({ userId: "mistake_user_123", email: "learner@example.com" }, "/mistakes"); assert.equal(page.status, 200); const html = await page.text(); assert.match(html, /aria-current="page"[^>]*>Mistakes/);
+  const [app, persistence, capture, priority, route, reviewRoute, schema, migration, planner, adaptive, analytics, dashboard, styles] = await Promise.all([
+    readFile(new URL("../app/components/MistakeNotebookApp.tsx", import.meta.url), "utf8"), readFile(new URL("../app/services/mistakePersistence.ts", import.meta.url), "utf8"), readFile(new URL("../app/services/mistakeCapture.ts", import.meta.url), "utf8"), readFile(new URL("../app/utils/mistakeReview.ts", import.meta.url), "utf8"), readFile(new URL("../app/api/mistakes/route.ts", import.meta.url), "utf8"), readFile(new URL("../app/api/mistakes/[id]/review/route.ts", import.meta.url), "utf8"), readFile(new URL("../db/schema.ts", import.meta.url), "utf8"), readFile(new URL("../drizzle/0014_flimsy_calypso.sql", import.meta.url), "utf8"), readFile(new URL("../app/utils/studyPlanner.ts", import.meta.url), "utf8"), readFile(new URL("../app/utils/adaptiveSelection.ts", import.meta.url), "utf8"), readFile(new URL("../app/services/learningAnalytics.ts", import.meta.url), "utf8"), readFile(new URL("../app/components/DashboardApp.tsx", import.meta.url), "utf8"), readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+  ]);
+  assert.match(app, /Mistake Notebook/); assert.match(app, /Needs Review/); assert.match(app, /Repeated/); assert.match(app, /Still Confused/); assert.match(app, /Getting Better/); assert.match(app, /Got It/); assert.match(app, /Explain with Buddy/); assert.match(app, /5, 10, 15, 20/); assert.doesNotMatch(app, /dangerouslySetInnerHTML/);
+  assert.match(persistence, /90 \* DAY/); assert.match(persistence, /LIMIT 100/); assert.match(persistence, /WHERE user_id=\?/); assert.match(capture, /ON CONFLICT\(user_id,dedupe_key\)/); assert.match(priority, /mistakePriority/); assert.doesNotMatch(`${persistence}${capture}${priority}`, /OPENAI|GEMINI|fetch\(/);
+  assert.match(route, /authenticatedPersistenceContext/); assert.match(reviewRoute, /saveMistakeReview/); assert.match(schema, /mistakeRecords/); assert.match(schema, /mistakeReviewEvents/); assert.match(migration, /CREATE TABLE `mistake_records`/); assert.match(migration, /PRAGMA optimize/);
+  assert.match(planner, /mistake_review/); assert.match(adaptive, /notebookMistake/); assert.match(analytics, /mistake_records/); assert.match(dashboard, /Mistakes to Fix/); assert.match(styles, /smart-review-card/); assert.match(styles, /@media\(max-width:800px\)/);
+});
+
 test("protects dashboard routes and server-renders authenticated navigation without private dashboard data", async () => {
   const guest = await render(undefined, "/dashboard");
   assert.ok([302, 303, 307, 308].includes(guest.status));

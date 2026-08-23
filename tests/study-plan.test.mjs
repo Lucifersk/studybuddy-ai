@@ -44,6 +44,11 @@ test("a newly weak topic moves ahead while an improving topic can receive less r
   assert.match(before.tasks[0].title, /Networks/); assert.match(after.tasks[0].title, /Databases/);
 });
 
+test("planner schedules one bounded mistake review without duplicating topic logic", () => {
+  const day = buildStudyPlanDays({ today: TODAY, examDate: null, defaultDailyMinutes: 45, availability: availability(45), topics: [topic("Biology", "developing", 52)], dueGroups: [], mistakes: { unresolvedCount: 6, repeatedCount: 3 } })[0];
+  const tasks = day.tasks.filter((task) => task.type === "mistake_review"); assert.equal(tasks.length, 1); assert.ok(tasks[0].estimatedMinutes <= 15); assert.equal(tasks[0].topicKey, "mistake-notebook");
+});
+
 class Statement {
   constructor(database, sql, values = []) { this.database = database; this.sql = sql; this.values = values; }
   bind(...values) { return new Statement(this.database, this.sql, values); }
@@ -59,7 +64,7 @@ class Database {
 }
 async function database() {
   const db = new Database();
-  const names = ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql", "0004_amused_the_leader.sql", "0005_brave_morph.sql", "0006_safe_titania.sql", "0007_concerned_dexter_bennett.sql", "0008_tricky_gateway.sql", "0009_pale_darwin.sql", "0010_bizarre_trish_tilby.sql", "0011_faithful_diamondback.sql", "0012_vengeful_romulus.sql", "0013_tranquil_gargoyle.sql"];
+  const names = ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql", "0004_amused_the_leader.sql", "0005_brave_morph.sql", "0006_safe_titania.sql", "0007_concerned_dexter_bennett.sql", "0008_tricky_gateway.sql", "0009_pale_darwin.sql", "0010_bizarre_trish_tilby.sql", "0011_faithful_diamondback.sql", "0012_vengeful_romulus.sql", "0013_tranquil_gargoyle.sql", "0014_flimsy_calypso.sql"];
   for (const name of names) { const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8"); for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) db.sqlite.exec(statement); }
   return db;
 }

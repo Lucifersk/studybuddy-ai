@@ -20,6 +20,7 @@ export type AdaptiveCandidate = {
   usedCount: number;
   lastUsedAt: number | null;
   masteryStatus: MasteryStatus;
+  unresolvedMistakeCount: number;
 };
 
 export type AdaptivePerformance = {
@@ -30,7 +31,7 @@ export type AdaptivePerformance = {
   hintUsed: boolean;
 };
 
-export type AdaptiveQuestion = Omit<AdaptiveCandidate, "correctIndex" | "usedCount" | "lastUsedAt" | "masteryStatus">;
+export type AdaptiveQuestion = Omit<AdaptiveCandidate, "correctIndex" | "usedCount" | "lastUsedAt" | "masteryStatus" | "unresolvedMistakeCount">;
 
 export type AdaptiveFeedback = {
   result: AdaptiveResult;

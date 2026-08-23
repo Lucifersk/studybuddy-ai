@@ -3,6 +3,7 @@ import { StudyPersistenceError } from "./studyPersistence.ts";
 import type { LectureConversationDetail, LectureConversationSummary, LectureTutorIndexStatus, LectureTutorMessage, LectureTutorMode, LectureTutorScope, LectureTutorSourceRef, RetrievedLectureChunk, TutorProviderResponse } from "./lectureTutorTypes.ts";
 import { transcriptFingerprint } from "../utils/lectureChapters.ts";
 import { buildLectureRetrievalChunks, rankLectureChunks } from "../utils/lectureRetrieval.ts";
+import { mistakeFailureStatement, mistakeSuccessStatement } from "./mistakeCapture.ts";
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
 const DEFAULT_CONVERSATION_TITLE = "New tutor chat";
@@ -183,7 +184,7 @@ function conversationTitle(question: string) {
 }
 
 export async function saveLectureTutorTurn(db: D1DatabaseLike, userId: string, lectureId: string, conversationId: string, question: string, response: TutorProviderResponse, sources: LectureTutorSourceRef[]) {
-  const current = await conversationRow(db, userId, lectureId, conversationId);
+  const [current, lecture] = await Promise.all([conversationRow(db, userId, lectureId, conversationId), ownedLecture(db, userId, lectureId)]);
   const cleanQuestion = question.trim().slice(0, 3_000);
   const cleanAnswer = response.answer.trim().slice(0, 12_000);
   if (!cleanQuestion || !cleanAnswer) throw new StudyPersistenceError("Tutor response could not be saved.", 500);
@@ -201,6 +202,10 @@ export async function saveLectureTutorTurn(db: D1DatabaseLike, userId: string, l
     statements.push(db.prepare("INSERT INTO topic_learning_signals (id, user_id, study_set_id, lecture_id, chapter_id, source_type, outcome, weight, created_at) VALUES (?, ?, NULL, ?, ?, 'tutor', ?, 1, ?)")
       .bind(crypto.randomUUID(), userId, lectureId, current.scope === "chapter" ? current.chapter_id : null, response.diagnosticOutcome, now + 1));
   }
+  const topicKey = current.scope === "chapter" && current.chapter_id ? `chapter:${current.chapter_id}` : `lecture:${lectureId}`;
+  const mistakeKey = `tutor:${topicKey}`;
+  if (response.diagnosticOutcome === "misconception") statements.push(mistakeFailureStatement(db, userId, { dedupeKey: mistakeKey, lectureId, chapterId: current.scope === "chapter" ? current.chapter_id : null, sourceConversationId: conversationId, topicKey, topicTitle: current.chapter_title || lecture.title, sourceType: response.mode === "teach-back" || response.mode === "evaluation" ? "teach_back_gap" : "misconception", prompt: cleanQuestion, userAnswer: cleanQuestion, correctAnswer: cleanAnswer, explanation: cleanAnswer }, now + 1));
+  if (response.diagnosticOutcome === "correct_teach_back") statements.push(mistakeSuccessStatement(db, userId, mistakeKey, now + 1));
   await db.batch(statements);
   const detail = await getLectureConversation(db, userId, lectureId, conversationId);
   return { conversation: { id: detail.id, title: detail.title, scope: detail.scope, chapterId: detail.chapterId, chapterTitle: detail.chapterTitle, createdAt: detail.createdAt, updatedAt: detail.updatedAt }, userMessage: detail.messages.at(-2)!, assistantMessage: detail.messages.at(-1)!, assistantMessageId };

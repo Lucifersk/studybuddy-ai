@@ -5,7 +5,7 @@ import type { AdaptiveCandidate, AdaptivePerformance } from "../services/adaptiv
 export const ADAPTIVE_MAX_QUESTIONS = 30;
 export const ADAPTIVE_RECENT_COOLDOWN = 5;
 export const ADAPTIVE_DIFFICULTY_STREAK = 2;
-export const ADAPTIVE_PRIORITY_WEIGHTS = { weakness: 50, mistake: 14, overdue: 10, coverage: 12, difficultyFit: 10, overexposure: 18 } as const;
+export const ADAPTIVE_PRIORITY_WEIGHTS = { weakness: 50, mistake: 14, notebookMistake: 8, overdue: 10, coverage: 12, difficultyFit: 10, overexposure: 18 } as const;
 const LEVELS: Difficulty[] = ["easy", "medium", "hard"];
 
 export function normalizeAdaptiveQuestion(value: string) { return value.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim(); }
@@ -35,6 +35,7 @@ export function adaptiveQuestionPriority(candidate: AdaptiveCandidate, desiredDi
   const sameTopicTail = events.slice(-2).filter((event) => event.topicKey === candidate.topicKey).length;
   return weakness(candidate.masteryStatus) * ADAPTIVE_PRIORITY_WEIGHTS.weakness
     + mistakes * ADAPTIVE_PRIORITY_WEIGHTS.mistake
+    + Math.min(4, candidate.unresolvedMistakeCount || 0) * ADAPTIVE_PRIORITY_WEIGHTS.notebookMistake
     + (daysUnused / 10) * ADAPTIVE_PRIORITY_WEIGHTS.overdue
     + coverage * ADAPTIVE_PRIORITY_WEIGHTS.coverage
     - Math.abs(difficultyIndex(candidate.difficulty) - difficultyIndex(desiredDifficulty)) * ADAPTIVE_PRIORITY_WEIGHTS.difficultyFit

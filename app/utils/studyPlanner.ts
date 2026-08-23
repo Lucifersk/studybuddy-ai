@@ -1,4 +1,4 @@
-import type { PlannerDayDraft, PlannerDueGroup, PlannerTaskDraft, PlannerTopic, WeeklyAvailability } from "../services/studyPlanTypes";
+import type { PlannerDayDraft, PlannerDueGroup, PlannerMistakes, PlannerTaskDraft, PlannerTopic, WeeklyAvailability } from "../services/studyPlanTypes";
 
 const DAY = 86_400_000;
 export const STUDY_PLAN_HORIZON_DAYS = 7;
@@ -50,6 +50,7 @@ export function buildStudyPlanDays(input: {
   availability: WeeklyAvailability;
   topics: PlannerTopic[];
   dueGroups: PlannerDueGroup[];
+  mistakes?: PlannerMistakes;
 }): PlannerDayDraft[] {
   const examDistance = input.examDate ? Math.max(0, planDaysBetween(input.today, input.examDate)) : null;
   const horizon = examDistance === null ? STUDY_PLAN_HORIZON_DAYS : Math.max(1, Math.min(STUDY_PLAN_HORIZON_DAYS, examDistance + 1));
@@ -68,7 +69,12 @@ export function buildStudyPlanDays(input: {
       tasks.push({ type: "flashcard_review", title: `Review due cards: ${group.title}`, reason: `${group.dueCount} cards are due or overdue; the backlog is capped so it will not take over the whole day.`, estimatedMinutes: reviewMinutes, priority: 100 + Math.min(20, group.dueCount / 5), studySetId: group.studySetId, lectureId: null, chapterId: null, topicKey: `study-set:${group.studySetId}` });
       remaining -= reviewMinutes;
     }
-    const maximumTopics = dailyTopicLimit(availableMinutes) - tasks.length;
+    if (input.mistakes?.unresolvedCount && remaining >= 10 && (index === 0 || input.mistakes.repeatedCount > 2 && index % 2 === 0)) {
+      const minutes = Math.min(15, remaining);
+      tasks.push({ type: "mistake_review", title: "Fix My Mistakes", reason: `${input.mistakes.unresolvedCount} unresolved mistake${input.mistakes.unresolvedCount === 1 ? "" : "s"}${input.mistakes.repeatedCount ? `, including ${input.mistakes.repeatedCount} repeated` : ""}, are ready for focused recall.`, estimatedMinutes: minutes, priority: 96 + Math.min(12, input.mistakes.repeatedCount * 2), studySetId: null, lectureId: null, chapterId: null, topicKey: "mistake-notebook" });
+      remaining -= minutes;
+    }
+    const maximumTopics = Math.max(0, dailyTopicLimit(availableMinutes) - tasks.length);
     for (let offset = 0; offset < topics.length && tasks.filter((task) => task.type !== "flashcard_review").length < maximumTopics && remaining >= 10; offset += 1) {
       const topic = topics[(index + offset) % topics.length];
       if (tasks.some((task) => task.topicKey === topic.key)) continue;

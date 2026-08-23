@@ -4,7 +4,7 @@ export type StudyPlanMode = "exam" | "ongoing";
 export type StudyPlanStatus = "active" | "completed" | "archived";
 export type StudyPlanDayStatus = "upcoming" | "in_progress" | "completed" | "missed";
 export type StudyPlanTaskStatus = "pending" | "completed" | "skipped" | "unavailable";
-export type StudyPlanTaskType = "flashcard_review" | "topic_review" | "quiz" | "adaptive_practice" | "lecture_chapter" | "ask_buddy" | "recap";
+export type StudyPlanTaskType = "flashcard_review" | "mistake_review" | "topic_review" | "quiz" | "adaptive_practice" | "lecture_chapter" | "ask_buddy" | "recap";
 export type WeeklyAvailability = Record<string, number>;
 
 export type StudyPlanSource = {
@@ -82,6 +82,8 @@ export type PlannerDueGroup = {
   title: string;
   dueCount: number;
 };
+
+export type PlannerMistakes = { unresolvedCount: number; repeatedCount: number };
 
 export type PlannerTaskDraft = Omit<StudyPlanTask, "id" | "status" | "actionHref" | "actionLabel">;
 export type PlannerDayDraft = { date: string; availableMinutes: number; tasks: PlannerTaskDraft[] };

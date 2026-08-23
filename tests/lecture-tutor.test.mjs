@@ -25,7 +25,7 @@ class Database {
 }
 async function database() {
   const db = new Database();
-  const names = ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql", "0004_amused_the_leader.sql", "0005_brave_morph.sql", "0006_safe_titania.sql", "0007_concerned_dexter_bennett.sql", "0008_tricky_gateway.sql", "0009_pale_darwin.sql", "0010_bizarre_trish_tilby.sql", "0011_faithful_diamondback.sql", "0012_vengeful_romulus.sql", "0013_tranquil_gargoyle.sql"];
+  const names = ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql", "0004_amused_the_leader.sql", "0005_brave_morph.sql", "0006_safe_titania.sql", "0007_concerned_dexter_bennett.sql", "0008_tricky_gateway.sql", "0009_pale_darwin.sql", "0010_bizarre_trish_tilby.sql", "0011_faithful_diamondback.sql", "0012_vengeful_romulus.sql", "0013_tranquil_gargoyle.sql", "0014_flimsy_calypso.sql"];
   for (const name of names) {
     const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) db.sqlite.exec(statement);
@@ -89,6 +89,7 @@ test("tutor index, chapter scope, saved chat, ownership, reindex, and cascade re
   assert.equal(refreshed.messages.length, 2);
   assert.equal(refreshed.messages[1].sources[0].chapterTitle, scheduling.title);
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) count FROM topic_learning_signals WHERE user_id = ? AND chapter_id = ? AND outcome = 'misconception'").get("tutor-owner-a", scheduling.id).count, 1);
+  assert.equal(db.sqlite.prepare("SELECT source_type FROM mistake_records WHERE user_id=? AND chapter_id=?").get("tutor-owner-a", scheduling.id).source_type, "teach_back_gap");
   await assert.rejects(getLectureConversation(db, "tutor-owner-b", lecture.id, conversation.id), (error) => error.status === 404);
 
   const edited = `${transcript}\n\nPriority inversion occurs when task priorities interact with a shared lock.`;
@@ -100,7 +101,7 @@ test("tutor index, chapter scope, saved chat, ownership, reindex, and cascade re
   assert.equal((await getLectureConversation(db, "tutor-owner-a", lecture.id, conversation.id)).messages.length, 2);
 
   await deleteLecture(db, "tutor-owner-a", lecture.id);
-  for (const table of ["lecture_retrieval_chunks", "lecture_retrieval_versions", "lecture_conversations", "lecture_chat_messages", "topic_learning_signals"]) assert.equal(db.sqlite.prepare(`SELECT COUNT(*) count FROM ${table}`).get().count, 0);
+  for (const table of ["lecture_retrieval_chunks", "lecture_retrieval_versions", "lecture_conversations", "lecture_chat_messages", "topic_learning_signals", "mistake_records"]) assert.equal(db.sqlite.prepare(`SELECT COUNT(*) count FROM ${table}`).get().count, 0);
 });
 
 test("adding Smart Chapters after the tutor index triggers chapter-aware reindexing", async () => {
