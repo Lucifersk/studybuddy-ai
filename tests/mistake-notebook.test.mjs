@@ -43,5 +43,6 @@ test("Again captures immediately, one Hard does not, repeated Hard does, and Sma
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) count FROM mistake_records WHERE user_id='flash-owner'").get().count, 1);
   await saveFlashcardReview(db, "flash-owner", { flashcardId: cards[1].id, clientReviewKey: "flash-hard-00002", rating: "hard" }, NOW + 2);
   const notebook = await getMistakeNotebook(db, "flash-owner", {}, NOW + 2); assert.equal(notebook.mistakes.length, 2); assert.ok(notebook.mistakes.some((row) => row.sourceType === "flashcard_repeated_hard"));
-  const review = await getSmartMistakeReview(db, "flash-owner", 5, NOW + 2); assert.equal(review.mistakes.length, 2); assert.ok(review.mistakes.every((row) => row.status !== "resolved"));
+  await db.batch(["a", "b", "c"].map((topic, index) => mistakeFailureStatement(db, "flash-owner", { dedupeKey: `manual:${topic}`, topicKey: `topic:${topic}`, topicTitle: `Topic ${topic.toUpperCase()}`, sourceType: "misconception", prompt: `Repair topic ${topic}` }, NOW + 3 + index)));
+  const review = await getSmartMistakeReview(db, "flash-owner", 5, NOW + 6); assert.equal(review.mistakes.length, 5); assert.ok(review.mistakes.every((row) => row.status !== "resolved")); assert.ok(new Set(review.mistakes.slice(0, 4).map((row) => row.topicKey)).size >= 3, "the first pass varies topics before filling remaining slots");
 });

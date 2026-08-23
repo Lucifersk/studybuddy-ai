@@ -61,7 +61,11 @@ export async function getSmartMistakeReview(db: D1DatabaseLike, userId: string, 
   const notebook = await getMistakeNotebook(db, userId, {}, now);
   const due = notebook.mistakes.filter((row) => row.status !== "resolved" && (!row.nextReviewAt || Date.parse(row.nextReviewAt) <= now));
   const fallback = notebook.mistakes.filter((row) => row.status !== "resolved" && !due.includes(row));
-  return { count: Math.min(size, due.length + fallback.length), mistakes: [...due, ...fallback].slice(0, size) };
+  const ranked = [...due, ...fallback]; const selected: MistakeRecord[] = []; const topicCounts = new Map<string, number>();
+  for (const maximumPerTopic of [2, Number.POSITIVE_INFINITY]) {
+    for (const row of ranked) { if (selected.length >= size) break; if (selected.some((item) => item.id === row.id)) continue; if ((topicCounts.get(row.topicKey) || 0) >= maximumPerTopic) continue; selected.push(row); topicCounts.set(row.topicKey, (topicCounts.get(row.topicKey) || 0) + 1); }
+  }
+  return { count: selected.length, mistakes: selected };
 }
 
 export async function saveMistakeReview(db: D1DatabaseLike, userId: string, mistakeId: string, raw: unknown, now = Date.now()) {
