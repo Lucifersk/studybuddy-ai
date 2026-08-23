@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import type { UsageSummary } from "../services/usageTypes";
 import type { ExtractedPdf, GenerationSettings, MaterialSource, OcrProgress, PageRange, PdfStudyMode, StudyMode } from "../types";
 import { generationSettingsError } from "../utils/generationSettings";
 import { extractTextFromPdf } from "../utils/pdfExtractor";
@@ -26,6 +28,8 @@ type Props = {
   error: string;
   clearError: () => void;
   onError: (message: string) => void;
+  usageSummary: UsageSummary | null;
+  usageLoading: boolean;
 };
 
 export function InputScreen({
@@ -45,6 +49,8 @@ export function InputScreen({
   error,
   clearError,
   onError,
+  usageSummary,
+  usageLoading,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [pdfState, setPdfState] = useState<"idle" | "reading" | "ocr">("idle");
@@ -60,7 +66,7 @@ export function InputScreen({
   ));
   const materialReady = isLargePdf ? Boolean(pdfData && pdfData.totalWordCount >= 5) : wordCount >= 5;
   const settingsInvalid = Boolean(generationSettingsError(generationSettings));
-  const invalid = !materialReady || pdfState !== "idle" || Boolean(pendingOcr) || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT);
+  const invalid = !materialReady || pdfState !== "idle" || Boolean(pendingOcr) || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT) || Boolean(usageSummary?.limitReached);
   const ocrTargetCount = pendingOcr && !rangeInvalid ? countPagesNeedingOcr(pendingOcr.candidate, pdfStudyMode, pageRange) : 0;
   const ocrOverLimit = Boolean(pendingOcr && pdfStudyMode !== "first-2000" && ocrTargetCount > MAX_OCR_PAGES);
 
@@ -286,6 +292,28 @@ export function InputScreen({
         )}
 
         <div className="action-label"><span className="step-label">Step 2</span><b>Choose how you want to study</b></div>
+        <div className={usageSummary?.limitReached ? "usage-meter limit-reached" : usageSummary?.nearLimit ? "usage-meter near-limit" : "usage-meter"} aria-live="polite">
+          {usageLoading ? (
+            <span className="usage-loading">Checking daily AI usage…</span>
+          ) : usageSummary ? (
+            <>
+              <div className="usage-meter-heading">
+                <span><b>{usageSummary.planLabel}</b> · {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} remaining today</span>
+                <span>{usageSummary.used}/{usageSummary.limit} used</span>
+              </div>
+              <div className="usage-progress" aria-label={`${usageSummary.used} of ${usageSummary.limit} daily AI generations used`}>
+                <span style={{ width: `${Math.min(100, (usageSummary.used / usageSummary.limit) * 100)}%` }} />
+              </div>
+              {usageSummary.limitReached ? (
+                <p>Daily AI limit reached. It resets at 00:00 UTC. <Link href="/plans">View plans</Link></p>
+              ) : usageSummary.nearLimit ? (
+                <p>You’re close to today’s limit. <Link href="/plans">Compare plans</Link></p>
+              ) : null}
+            </>
+          ) : (
+            <span className="usage-loading">Daily usage will be checked when you generate.</span>
+          )}
+        </div>
         <GenerationControls settings={generationSettings} isLargePdf={isLargePdf} onChange={(next) => { setGenerationSettings(next); clearError(); }} />
         <div className="action-grid">
           <button type="button" disabled={invalid} onClick={() => onGenerate("flashcards")} className="action-card flashcard-action">

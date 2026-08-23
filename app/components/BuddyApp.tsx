@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { SaveStudySetInput, StudySourceInput } from "../services/studyPersistence";
+import type { UsageSummary } from "../services/usageTypes";
 import { saveQuizAttemptRequest, saveStudySetRequest } from "../services/studyPersistenceClient";
 import type { ExtractedPdf, Flashcard, GenerationResult, GenerationSettings, MaterialSource, PageRange, PdfProcessingProgress, PdfStudyMode, QuizQuestion, StudyMode } from "../types";
-import { generateStudyMaterial } from "../utils/aiClient";
+import { GenerationRequestError, cancelGenerationRequest, completeGenerationRequest, generateStudyMaterial, loadUsageSummary } from "../utils/aiClient";
 import { mergeFlashcardGroups, mergeQuizGroups } from "../utils/deduplicateQuestions";
 import { chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
 import { createDefaultGenerationSettings, distributeGenerationCount, generationSettingsError, parseStoredGenerationSettings, requestSettingsForMode } from "../utils/generationSettings";
@@ -46,6 +47,15 @@ const SCREENS = new Set<StudySessionSnapshot["screen"]>(["input", "flashcards", 
 
 function freshKey() {
   return crypto.randomUUID();
+}
+
+function stableTextHash(value: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 function defaultStudySetTitle(sourceType: MaterialSource, pdf: ExtractedPdf | null, notes: string) {
@@ -101,7 +111,11 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const [saveMessage, setSaveMessage] = useState("");
   const [savedStudySetId, setSavedStudySetId] = useState<string | null>(null);
   const [attemptPersistence, setAttemptPersistence] = useState<AttemptPersistence>({ state: "idle", message: "" });
+  const [usageSummary, setUsageSummary] = useState<UsageSummary | null>(null);
+  const [usageLoading, setUsageLoading] = useState(true);
   const generationCache = useRef<GenerationCache | null>(null);
+  const generationIntent = useRef<{ fingerprint: string; id: string } | null>(null);
+  const generationBusy = useRef(false);
   const saveKey = useRef("");
   const attemptKey = useRef("");
   const savedStudySetIdRef = useRef<string | null>(null);
@@ -142,6 +156,39 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     }, 0);
     return () => window.clearTimeout(restoreTimer);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void loadUsageSummary()
+      .then((usage) => { if (active) setUsageSummary(usage); })
+      .catch(() => undefined)
+      .finally(() => { if (active) setUsageLoading(false); });
+    return () => { active = false; };
+  }, [user?.userId]);
+
+  function requestIdForGeneration(nextMode: StudyMode) {
+    const fingerprint = JSON.stringify({
+      nextMode,
+      sourceType,
+      notesHash: stableTextHash(notes),
+      notesLength: notes.length,
+      fileName: pdfData?.fileName || null,
+      fileSize: pdfData?.fileSize || null,
+      extractionMethod: pdfData?.extractionMethod || null,
+      pdfStudyMode,
+      pageRange,
+      settings: requestSettingsForMode(generationSettings, nextMode),
+    });
+    if (generationIntent.current?.fingerprint === fingerprint) return generationIntent.current.id;
+    const next = { fingerprint, id: freshKey() };
+    generationIntent.current = next;
+    return next.id;
+  }
+
+  function usageSource() {
+    if (sourceType === "manual") return "manual" as const;
+    return pdfData?.extractionMethod === "digital" ? "pdf" as const : "ocr" as const;
+  }
 
   function preserveStudySession() {
     const snapshot: StudySessionSnapshot = {
@@ -198,7 +245,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     setProcessingProgress(null);
   }
 
-  async function generateLargePdf(nextMode: StudyMode) {
+  async function generateLargePdf(nextMode: StudyMode, generationRequestId: string) {
     if (!pdfData) throw new Error("Please upload the PDF again.");
     setProcessingProgress({ stage: "preparing", current: 0, total: 0 });
 
@@ -210,6 +257,10 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     if (!chunks.length) throw new Error("The selected pages do not contain enough readable text.");
     const requestedSettings = requestSettingsForMode(generationSettings, nextMode);
     const distributedCounts = distributeGenerationCount(requestedSettings.count, chunks.length);
+    const studyChunks = chunks
+      .map((chunk, index) => ({ chunk, count: distributedCounts[index] }))
+      .filter((entry) => entry.count > 0);
+    if (!studyChunks.length) throw new Error("The selected pages do not contain enough study material.");
 
     const cacheKey = JSON.stringify({
       nextMode,
@@ -219,17 +270,21 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       pageRange,
       settings: requestedSettings,
       distributedCounts,
-      chunks: chunks.map((chunk) => [chunk.wordCount, chunk.pageNumbers, chunk.text.slice(0, 60), chunk.text.slice(-60)]),
+      chunks: studyChunks.map(({ chunk, count }) => [count, chunk.wordCount, chunk.pageNumbers, chunk.text.slice(0, 60), chunk.text.slice(-60)]),
     });
     const cached = generationCache.current?.key === cacheKey ? generationCache.current.results : [];
     let results: GenerationResult[];
     try {
       results = await processPdfChunksSequentially(
-        chunks,
-        (chunk, sectionIndex) => {
-          const count = distributedCounts[sectionIndex];
-          if (!count) return Promise.resolve({ items: [], source: "smart-fallback" } as GenerationResult);
-          return generateStudyMaterial(chunk.text, nextMode, { ...requestedSettings, count }, { index: sectionIndex, total: chunks.length });
+        studyChunks,
+        ({ chunk, count }, sectionIndex) => {
+          return generateStudyMaterial(chunk.text, nextMode, { ...requestedSettings, count }, {
+            generationRequestId,
+            sourceType: usageSource(),
+            chunkCount: studyChunks.length,
+            chunkIndex: sectionIndex,
+            pageCount: pdfData.pageCount,
+          }, { index: sectionIndex, total: studyChunks.length });
         },
         {
           completedResults: cached,
@@ -244,17 +299,23 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       throw caught;
     }
 
-    setProcessingProgress({ stage: "combining", current: chunks.length, total: chunks.length });
+    setProcessingProgress({ stage: "combining", current: studyChunks.length, total: studyChunks.length });
     const generationSource = results.some((result) => result.source === "ai") ? "ai" : "smart-fallback";
     const items = nextMode === "flashcards"
       ? mergeFlashcardGroups(results.map((result) => result.items as Flashcard[][][number]), requestedSettings.count)
       : mergeQuizGroups(results.map((result) => result.items as QuizQuestion[][][number]), requestedSettings.count);
-    if (items.length < 4) throw new Error("The selected PDF content did not produce enough unique study questions. Try a wider page range.");
+    if (items.length < 4) {
+      await cancelGenerationRequest(generationRequestId);
+      throw new Error("The selected PDF content did not produce enough unique study questions. Try a wider page range.");
+    }
+    setUsageSummary(await completeGenerationRequest(generationRequestId));
     generationCache.current = null;
+    generationIntent.current = null;
     finishGeneration(nextMode, items, generationSource);
   }
 
   async function generate(nextMode: StudyMode) {
+    if (generationBusy.current) return;
     const settingsError = generationSettingsError(generationSettings);
     if (settingsError) {
       setError(settingsError);
@@ -263,19 +324,36 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     setMode(nextMode);
     setError("");
     setScreen("loading");
+    generationBusy.current = true;
+    const generationRequestId = requestIdForGeneration(nextMode);
     try {
       const needsChunking = sourceType === "pdf" && Boolean(pdfData) && (pdfData!.totalWordCount > MANUAL_WORD_LIMIT || countWords(notes) > MANUAL_WORD_LIMIT);
       if (needsChunking) {
-        await generateLargePdf(nextMode);
+        await generateLargePdf(nextMode, generationRequestId);
         return;
       }
-      const result = await generateStudyMaterial(notes, nextMode, requestSettingsForMode(generationSettings, nextMode));
+      const result = await generateStudyMaterial(notes, nextMode, requestSettingsForMode(generationSettings, nextMode), {
+        generationRequestId,
+        sourceType: usageSource(),
+        chunkCount: 1,
+        chunkIndex: 0,
+        pageCount: sourceType === "pdf" ? pdfData?.pageCount ?? null : null,
+      });
+      setUsageSummary(await completeGenerationRequest(generationRequestId));
       generationCache.current = null;
+      generationIntent.current = null;
       finishGeneration(nextMode, result.items, result.source);
     } catch (caught) {
+      if (caught instanceof GenerationRequestError && caught.usage) setUsageSummary(caught.usage);
+      if (caught instanceof GenerationRequestError && caught.code === "generation_step_mismatch") {
+        generationIntent.current = null;
+        generationCache.current = null;
+      }
       setProcessingProgress(null);
       setError(caught instanceof Error ? caught.message : "Something went wrong generating your study material. Try again or shorten your notes.");
       setScreen("input");
+    } finally {
+      generationBusy.current = false;
     }
   }
 
@@ -290,6 +368,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       setGenerationSettings((current) => ({ ...current, flashcardCount: Math.min(current.flashcardCount, 20), quizQuestionCount: Math.min(current.quizQuestionCount, 20) }));
     }
     generationCache.current = null;
+    generationIntent.current = null;
   }
 
   function clearPdfState() {
@@ -300,6 +379,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     setProcessingProgress(null);
     setGenerationSettings((current) => ({ ...current, flashcardCount: Math.min(current.flashcardCount, 20), quizQuestionCount: Math.min(current.quizQuestionCount, 20) }));
     generationCache.current = null;
+    generationIntent.current = null;
   }
 
   function resetSession() {
@@ -327,6 +407,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     quizSubmissionStarted.current = false;
     setAttemptPersistence({ state: "idle", message: "" });
     generationCache.current = null;
+    generationIntent.current = null;
   }
 
   function studySourceInput(): StudySourceInput {
@@ -462,6 +543,8 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
           error={error}
           clearError={() => setError("")}
           onError={setError}
+          usageSummary={usageSummary}
+          usageLoading={usageLoading}
         />
       )}
       {screen === "loading" && <LoadingScreen mode={mode} progress={processingProgress} />}

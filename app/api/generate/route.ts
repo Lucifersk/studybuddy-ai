@@ -7,6 +7,16 @@ import {
   parseGenerationRequestSettings,
   validateGeneratedItems,
 } from "../../utils/generationEngine.ts";
+import type { GenerationUsageMetadata } from "../../services/usageTypes.ts";
+import {
+  UsagePersistenceError,
+  claimGenerationChunk,
+  failGenerationRequest,
+  recordGenerationChunk,
+  reserveGenerationRequest,
+  validateGenerationUsageMetadata,
+} from "../../services/usagePersistence.ts";
+import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../services/usageRoute.ts";
 
 export const runtime = "edge";
 
@@ -36,12 +46,25 @@ async function callGemini(notes: string, mode: StudyMode, settings: GenerationRe
   const body = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const raw = body.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!raw) throw new Error("AI provider returned an empty response.");
-  return validateGeneratedItems(mode, JSON.parse(cleanJson(raw)), settings.count);
+  return { items: validateGeneratedItems(mode, JSON.parse(cleanJson(raw)), settings.count), model };
 }
 
 export async function POST(request: Request) {
+  let context: UsageRequestContext | null = null;
+  let metadata: GenerationUsageMetadata | null = null;
+  let claimedRequestId: string | null = null;
   try {
-    const body = await request.json() as { notes?: unknown; mode?: unknown; settings?: unknown; chunk?: unknown };
+    const body = await request.json() as {
+      notes?: unknown;
+      mode?: unknown;
+      settings?: unknown;
+      chunk?: unknown;
+      generationRequestId?: unknown;
+      sourceType?: unknown;
+      pageCount?: unknown;
+      chunkCount?: unknown;
+      chunkIndex?: unknown;
+    };
     const notes = typeof body.notes === "string" ? body.notes.trim() : "";
     const mode = body.mode;
     const words = notes.split(/\s+/).filter(Boolean).length;
@@ -53,21 +76,49 @@ export async function POST(request: Request) {
     }
     const chunk = parseChunkContext(body.chunk);
     const settings = parseGenerationRequestSettings(mode, body.settings, Boolean(chunk));
+    metadata = validateGenerationUsageMetadata({
+      generationRequestId: typeof body.generationRequestId === "string" ? body.generationRequestId : "",
+      generationType: mode,
+      sourceType: body.sourceType as GenerationUsageMetadata["sourceType"],
+      chunkCount: body.chunkCount as number,
+      chunkIndex: body.chunkIndex as number,
+      pageCount: body.pageCount === null ? null : body.pageCount as number,
+    });
+    if ((chunk && (chunk.index !== metadata.chunkIndex || chunk.total !== metadata.chunkCount)) || (!chunk && (metadata.chunkIndex !== 0 || metadata.chunkCount !== 1))) {
+      throw new UsagePersistenceError("Generation section information is inconsistent.", "invalid_generation_request", 400);
+    }
+
+    context = await usageRequestContext(request);
+    await reserveGenerationRequest(context.db, context.actor, metadata);
+    const claimed = await claimGenerationChunk(context.db, context.actor, metadata);
+    claimedRequestId = claimed.id;
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (apiKey) {
-      const items = await callGemini(notes, mode, settings, apiKey);
-      return Response.json({ items, source: "ai" });
+      const generated = await callGemini(notes, mode, settings, apiKey);
+      await recordGenerationChunk(context.db, claimed.id, metadata.chunkIndex, "ai", generated.model);
+      claimedRequestId = null;
+      return usageResponse(context, { items: generated.items, source: "ai" });
     }
 
     const items = mode === "flashcards" ? localFlashcards(notes, settings) : localQuiz(notes, settings);
     const minimum = Math.min(4, settings.count);
     if (items.length < minimum) {
-      return Response.json({ error: "Add a little more detail so we can create useful study material." }, { status: 400 });
+      throw new GenerationValidationError("Add a little more detail so we can create useful study material.");
     }
-    return Response.json({ items, source: "smart-fallback" });
+    await recordGenerationChunk(context.db, claimed.id, metadata.chunkIndex, "smart-fallback", null);
+    claimedRequestId = null;
+    return usageResponse(context, { items, source: "smart-fallback" });
   } catch (error) {
-    if (error instanceof GenerationValidationError) return Response.json({ error: error.message }, { status: 400 });
-    return Response.json({ error: "Something went wrong generating your study material. Try again or shorten your notes." }, { status: 500 });
+    if (context && metadata && claimedRequestId) {
+      try { await failGenerationRequest(context.db, context.actor, metadata.generationRequestId); } catch { /* Preserve the original generation error. */ }
+    }
+    if (error instanceof GenerationValidationError) {
+      const payload = { error: error.message, code: "generation_validation_failed" };
+      return context ? usageResponse(context, payload, 400) : Response.json(payload, { status: 400 });
+    }
+    if (error instanceof UsagePersistenceError) return usageErrorResponse(context, error);
+    const payload = { error: "Something went wrong generating your study material. Try again or shorten your notes.", code: "generation_failed" };
+    return context ? usageResponse(context, payload, 500) : Response.json(payload, { status: 500 });
   }
 }

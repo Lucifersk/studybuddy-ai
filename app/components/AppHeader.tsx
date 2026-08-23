@@ -31,6 +31,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
             <Link href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</Link>
           </div>
         )}
+        <Link className="plans-link" href="/plans" onClick={onNavigate}>Plans</Link>
         <AuthNav user={user} signInPath={signInPath} signOutPath={signOutPath} onAuthNavigate={onNavigate} />
       </div>
     </nav>

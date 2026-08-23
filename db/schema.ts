@@ -104,3 +104,107 @@ export const quizAnswers = sqliteTable("quiz_answers", {
 }, (table) => [
   uniqueIndex("quiz_answers_attempt_question_unique").on(table.attemptId, table.questionId),
 ]);
+
+export const usageDailyCounters = sqliteTable("usage_daily_counters", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  usageDate: text("usage_date").notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  usedCount: integer("used_count").notNull().default(0),
+  reservedCount: integer("reserved_count").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("usage_daily_actor_date_unique").on(table.actorKey, table.usageDate),
+]);
+
+export const generationRateWindows = sqliteTable("generation_rate_windows", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("generation_rate_actor_window_unique").on(table.actorKey, table.windowStart),
+]);
+
+export const generationRequests = sqliteTable("generation_requests", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  clientRequestId: text("client_request_id").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz"] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr"] }).notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  dailyLimit: integer("daily_limit").notNull(),
+  rateLimit: integer("rate_limit").notNull(),
+  rateWindowStart: integer("rate_window_start").notNull(),
+  usageDate: text("usage_date").notNull(),
+  status: text("status", { enum: ["reserved", "succeeded", "failed"] }).notNull(),
+  chunkCount: integer("chunk_count").notNull().default(1),
+  completedChunks: integer("completed_chunks").notNull().default(0),
+  activeChunkIndex: integer("active_chunk_index").notNull().default(-1),
+  internalAiRequests: integer("internal_ai_requests").notNull().default(0),
+  generationSource: text("generation_source", { enum: ["pending", "ai", "smart-fallback", "mixed"] }).notNull().default("pending"),
+  countsTowardQuota: integer("counts_toward_quota", { mode: "boolean" }).notNull().default(false),
+  pageCount: integer("page_count"),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("generation_requests_actor_client_unique").on(table.actorKey, table.clientRequestId),
+  index("generation_requests_actor_status_updated_idx").on(table.actorKey, table.status, table.updatedAt),
+  index("generation_requests_user_created_idx").on(table.userId, table.createdAt),
+]);
+
+export const generationRequestChunks = sqliteTable("generation_request_chunks", {
+  id: text("id").primaryKey(),
+  requestId: text("request_id").notNull().references(() => generationRequests.id, { onDelete: "cascade" }),
+  chunkIndex: integer("chunk_index").notNull(),
+  generationSource: text("generation_source", { enum: ["ai", "smart-fallback"] }).notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("generation_chunks_request_index_unique").on(table.requestId, table.chunkIndex),
+]);
+
+export const usageEvents = sqliteTable("usage_events", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  requestId: text("request_id").notNull().references(() => generationRequests.id),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz"] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr"] }).notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  generationSource: text("generation_source", { enum: ["ai", "smart-fallback", "mixed"] }).notNull(),
+  successful: integer("successful", { mode: "boolean" }).notNull().default(true),
+  countsTowardQuota: integer("counts_toward_quota", { mode: "boolean" }).notNull().default(true),
+  chunkCount: integer("chunk_count").notNull(),
+  internalAiRequests: integer("internal_ai_requests").notNull().default(0),
+  pageCount: integer("page_count"),
+  model: text("model"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("usage_events_request_unique").on(table.requestId),
+  index("usage_events_actor_created_idx").on(table.actorKey, table.createdAt),
+  index("usage_events_user_created_idx").on(table.userId, table.createdAt),
+  index("usage_events_type_created_idx").on(table.generationType, table.createdAt),
+]);
+
+export const subscriptions = sqliteTable("subscriptions", {
+  userId: text("user_id").primaryKey(),
+  plan: text("plan", { enum: ["free", "pro"] }).notNull().default("free"),
+  status: text("status", { enum: ["active", "trialing", "past_due", "canceled"] }).notNull().default("active"),
+  provider: text("provider"),
+  providerCustomerId: text("provider_customer_id"),
+  providerSubscriptionId: text("provider_subscription_id"),
+  currentPeriodStart: integer("current_period_start"),
+  currentPeriodEnd: integer("current_period_end"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("subscriptions_provider_customer_unique").on(table.provider, table.providerCustomerId),
+  uniqueIndex("subscriptions_provider_subscription_unique").on(table.provider, table.providerSubscriptionId),
+  index("subscriptions_plan_status_idx").on(table.plan, table.status),
+]);
