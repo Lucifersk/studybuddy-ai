@@ -1,6 +1,7 @@
-import type { Flashcard, GenerationSettings, MaterialSource, PdfExtractionMethod, PdfStudyMode, QuizQuestion } from "../types";
-import type { DashboardData, SavedQuizAttempt } from "./dashboardTypes";
+import type { Flashcard, FlashcardReviewState, GenerationSettings, MaterialSource, PdfExtractionMethod, PdfStudyMode, QuizQuestion, ReviewRating, ReviewStatus } from "../types";
+import type { DashboardData, ReviewFlashcard, ReviewSession, SavedQuizAttempt } from "./dashboardTypes";
 import { createDefaultGenerationSettings, parseStoredGenerationSettings } from "../utils/generationSettings.ts";
+import { calculateNextReview, DAILY_NEW_CARD_LIMIT, localDayBounds, REVIEW_SESSION_LIMIT } from "../utils/spacedRepetition.ts";
 
 export type D1PreparedStatementLike = {
   bind(...values: unknown[]): D1PreparedStatementLike;
@@ -88,9 +89,44 @@ type DashboardStudySetRow = {
   flashcard_count: number;
   quiz_question_count: number;
   latest_score: number | null;
+  review_due_count: number;
+  review_new_count: number;
   created_at: number;
   updated_at: number;
   last_studied_at: number;
+};
+
+type ReviewStateRow = {
+  flashcard_id: string;
+  user_id: string;
+  status: ReviewStatus;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  last_reviewed_at: number | null;
+  next_review_at: number | null;
+  total_reviews: number;
+  correct_reviews: number;
+  incorrect_reviews: number;
+  created_at: number;
+  updated_at: number;
+};
+
+type ReviewCardRow = ReviewStateRow & {
+  study_set_id: string;
+  study_set_title: string;
+  question: string;
+  answer: string;
+  position: number;
+};
+
+type ReviewEventRow = {
+  id: string;
+  flashcard_id: string;
+  rating: ReviewRating;
+  previous_interval_days: number;
+  new_interval_days: number;
+  reviewed_at: number;
 };
 
 type DashboardAttemptRow = AttemptRow & {
@@ -281,12 +317,15 @@ function sourceValues(input: SaveStudySetInput): unknown[] {
   ];
 }
 
-function contentStatements(db: D1DatabaseLike, input: SaveStudySetInput, studySetId: string, now: number, replace: boolean): D1PreparedStatementLike[] {
+function contentStatements(db: D1DatabaseLike, input: SaveStudySetInput, studySetId: string, userId: string, now: number, replace: boolean): D1PreparedStatementLike[] {
   const statements: D1PreparedStatementLike[] = [];
   if (input.contentType === "flashcards") {
     if (replace) statements.push(db.prepare("DELETE FROM flashcards WHERE study_set_id = ?").bind(studySetId));
     input.flashcards.forEach((card, position) => {
-      statements.push(db.prepare("INSERT INTO flashcards (id, study_set_id, question, answer, position, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(crypto.randomUUID(), studySetId, card.question, card.answer, position, now));
+      const flashcardId = crypto.randomUUID();
+      statements.push(db.prepare("INSERT INTO flashcards (id, study_set_id, question, answer, position, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(flashcardId, studySetId, card.question, card.answer, position, now));
+      statements.push(db.prepare("INSERT INTO flashcard_review_states (flashcard_id, user_id, status, ease_factor, interval_days, repetitions, last_reviewed_at, next_review_at, total_reviews, correct_reviews, incorrect_reviews, created_at, updated_at) VALUES (?, ?, 'new', 2.5, 0, 0, NULL, NULL, 0, 0, 0, ?, ?)")
+        .bind(flashcardId, userId, now, now));
     });
   } else {
     if (replace) statements.push(db.prepare("DELETE FROM quiz_questions WHERE study_set_id = ?").bind(studySetId));
@@ -312,7 +351,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
     const statements = [
       db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, extraction_method = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
         .bind(...sourceValues(input), now, studySetId, userId),
-      ...contentStatements(db, input, studySetId, now, true),
+      ...contentStatements(db, input, studySetId, userId, now, true),
     ];
     await db.batch(statements);
     return { studySetId, savedAt: now, duplicate: false };
@@ -322,7 +361,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, extraction_method, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
   try {
-    await db.batch([insert, ...contentStatements(db, input, studySetId, now, false)]);
+    await db.batch([insert, ...contentStatements(db, input, studySetId, userId, now, false)]);
     return { studySetId, savedAt: now, duplicate: false };
   } catch (error) {
     const existing = await studySetBySaveKey(db, userId, input.clientSaveKey);
@@ -350,14 +389,37 @@ function parseGenerationSettingsJson(raw: string | null): GenerationSettings | n
   }
 }
 
+function reviewAvailability(dueCount: number, newCount: number) {
+  const scheduledInSession = Math.min(dueCount, REVIEW_SESSION_LIMIT);
+  const newAvailableCount = Math.min(newCount, DAILY_NEW_CARD_LIMIT, Math.max(0, REVIEW_SESSION_LIMIT - scheduledInSession));
+  return {
+    dueCount,
+    newCount,
+    newAvailableCount,
+    sessionCardCount: scheduledInSession + newAvailableCount,
+    remainingDueCount: Math.max(0, dueCount - scheduledInSession),
+  };
+}
+
 export async function getStudySet(db: D1DatabaseLike, userId: string, id: string) {
   if (!ID_PATTERN.test(id)) throw new StudyPersistenceError("Study set not found.", 404);
   const studySet = await ownedStudySet(db, userId, id);
-  const [cardsResult, quizResult, latestAttempt] = await Promise.all([
+  const now = Date.now();
+  const [cardsResult, quizResult, latestAttempt, reviewCounts] = await Promise.all([
     db.prepare("SELECT id, question, answer, position, created_at FROM flashcards WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<Record<string, unknown>>(),
     db.prepare("SELECT id, question, options_json, correct_index, position, created_at FROM quiz_questions WHERE study_set_id = ? ORDER BY position ASC").bind(id).all<QuizRow>(),
     db.prepare("SELECT id, study_set_id, score, total_questions, percentage, completed_at FROM quiz_attempts WHERE study_set_id = ? AND user_id = ? ORDER BY completed_at DESC, id DESC LIMIT 1").bind(id, userId).first<AttemptRow>(),
+    db.prepare(`
+      SELECT
+        COALESCE(SUM(CASE WHEN rs.next_review_at IS NOT NULL AND rs.next_review_at <= ? THEN 1 ELSE 0 END), 0) AS due_count,
+        COALESCE(SUM(CASE WHEN rs.status = 'new' THEN 1 ELSE 0 END), 0) AS new_count
+      FROM flashcard_review_states rs
+      INNER JOIN flashcards f ON f.id = rs.flashcard_id
+      INNER JOIN study_sets s ON s.id = f.study_set_id
+      WHERE f.study_set_id = ? AND rs.user_id = ? AND s.user_id = ?
+    `).bind(now, id, userId, userId).first<{ due_count: number; new_count: number }>(),
   ]);
+  const availability = reviewAvailability(Number(reviewCounts?.due_count ?? 0), Number(reviewCounts?.new_count ?? 0));
   return {
     studySet: {
       id: studySet.id,
@@ -393,13 +455,20 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       percentage: latestAttempt.percentage,
       completedAt: new Date(latestAttempt.completed_at).toISOString(),
     } : null,
+    review: {
+      dueCount: availability.dueCount,
+      newCount: availability.newCount,
+      readyCount: availability.sessionCardCount,
+    },
   };
 }
 
-export async function getDashboardSummary(db: D1DatabaseLike, userId: string, studySetLimit = 6, attemptLimit = 5): Promise<DashboardData> {
+export async function getDashboardSummary(db: D1DatabaseLike, userId: string, studySetLimit = 6, attemptLimit = 5, timezoneOffsetMinutes = 0, now = Date.now()): Promise<DashboardData> {
   const safeStudySetLimit = integerValue(studySetLimit, "Study set limit", 1, 100);
   const safeAttemptLimit = integerValue(attemptLimit, "Attempt limit", 1, 10);
-  const [sets, attempts, progress] = await Promise.all([
+  const safeTimezoneOffset = Number.isFinite(timezoneOffsetMinutes) ? Math.max(-840, Math.min(840, Math.trunc(timezoneOffsetMinutes))) : 0;
+  const day = localDayBounds(now, safeTimezoneOffset);
+  const [sets, attempts, progress, reviewCounts] = await Promise.all([
     db.prepare(`
       SELECT
         s.id,
@@ -410,6 +479,8 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
         s.updated_at,
         (SELECT COUNT(*) FROM flashcards f WHERE f.study_set_id = s.id) AS flashcard_count,
         (SELECT COUNT(*) FROM quiz_questions q WHERE q.study_set_id = s.id) AS quiz_question_count,
+        (SELECT COUNT(*) FROM flashcard_review_states rs INNER JOIN flashcards rf ON rf.id = rs.flashcard_id WHERE rf.study_set_id = s.id AND rs.user_id = s.user_id AND rs.next_review_at IS NOT NULL AND rs.next_review_at <= ?) AS review_due_count,
+        (SELECT COUNT(*) FROM flashcard_review_states rs INNER JOIN flashcards rf ON rf.id = rs.flashcard_id WHERE rf.study_set_id = s.id AND rs.user_id = s.user_id AND rs.status = 'new') AS review_new_count,
         latest.percentage AS latest_score,
         COALESCE(latest.completed_at, s.updated_at) AS last_studied_at
       FROM study_sets s
@@ -422,7 +493,7 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
       WHERE s.user_id = ?
       ORDER BY s.updated_at DESC, s.id DESC
       LIMIT ?
-    `).bind(userId, safeStudySetLimit).all<DashboardStudySetRow>(),
+    `).bind(now, userId, safeStudySetLimit).all<DashboardStudySetRow>(),
     db.prepare(`
       SELECT
         a.id,
@@ -444,7 +515,14 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
         (SELECT COUNT(*) FROM quiz_attempts a WHERE a.user_id = ?) AS total_attempts,
         (SELECT ROUND(AVG(a.percentage)) FROM quiz_attempts a WHERE a.user_id = ?) AS average_score
     `).bind(userId, userId, userId).first<{ total_study_sets: number; total_attempts: number; average_score: number | null }>(),
+    db.prepare(`
+      SELECT
+        (SELECT COUNT(*) FROM flashcard_review_states rs WHERE rs.user_id = ? AND rs.next_review_at IS NOT NULL AND rs.next_review_at <= ?) AS due_count,
+        (SELECT COUNT(*) FROM flashcard_review_states rs WHERE rs.user_id = ? AND rs.status = 'new') AS new_count,
+        (SELECT COUNT(*) FROM flashcard_review_events re WHERE re.user_id = ? AND re.reviewed_at >= ? AND re.reviewed_at < ?) AS reviewed_today
+    `).bind(userId, now, userId, userId, day.start, day.end).first<{ due_count: number; new_count: number; reviewed_today: number }>(),
   ]);
+  const review = reviewAvailability(Number(reviewCounts?.due_count ?? 0), Number(reviewCounts?.new_count ?? 0));
 
   return {
     studySets: sets.results.map((set) => ({
@@ -455,6 +533,8 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
       flashcardCount: Number(set.flashcard_count),
       quizQuestionCount: Number(set.quiz_question_count),
       latestScore: set.latest_score === null ? null : Number(set.latest_score),
+      reviewDueCount: Number(set.review_due_count),
+      reviewNewCount: Number(set.review_new_count),
       createdAt: new Date(set.created_at).toISOString(),
       updatedAt: new Date(set.updated_at).toISOString(),
       lastStudiedAt: new Date(set.last_studied_at).toISOString(),
@@ -473,7 +553,186 @@ export async function getDashboardSummary(db: D1DatabaseLike, userId: string, st
       totalAttempts: Number(progress?.total_attempts ?? 0),
       averageScore: progress?.average_score === null || progress?.average_score === undefined ? null : Number(progress.average_score),
     },
+    review: {
+      ...review,
+      reviewedToday: Number(reviewCounts?.reviewed_today ?? 0),
+    },
   };
+}
+
+function reviewStateFromRow(row: ReviewStateRow): FlashcardReviewState {
+  return {
+    flashcardId: row.flashcard_id,
+    status: row.status,
+    easeFactor: Number(row.ease_factor),
+    intervalDays: Number(row.interval_days),
+    repetitions: Number(row.repetitions),
+    lastReviewedAt: row.last_reviewed_at === null ? null : new Date(row.last_reviewed_at).toISOString(),
+    nextReviewAt: row.next_review_at === null ? null : new Date(row.next_review_at).toISOString(),
+    totalReviews: Number(row.total_reviews),
+    correctReviews: Number(row.correct_reviews),
+    incorrectReviews: Number(row.incorrect_reviews),
+  };
+}
+
+function reviewCardFromRow(row: ReviewCardRow): ReviewFlashcard {
+  return {
+    id: row.flashcard_id,
+    studySetId: row.study_set_id,
+    studySetTitle: row.study_set_title,
+    question: row.question,
+    answer: row.answer,
+    position: Number(row.position),
+    reviewState: reviewStateFromRow(row),
+  };
+}
+
+async function reviewCountsForScope(db: D1DatabaseLike, userId: string, studySetId: string | null, now: number) {
+  const setFilter = studySetId ? " AND f.study_set_id = ?" : "";
+  const values = studySetId ? [now, userId, userId, studySetId] : [now, userId, userId];
+  return db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN rs.next_review_at IS NOT NULL AND rs.next_review_at <= ? THEN 1 ELSE 0 END), 0) AS due_count,
+      COALESCE(SUM(CASE WHEN rs.status = 'new' THEN 1 ELSE 0 END), 0) AS new_count
+    FROM flashcard_review_states rs
+    INNER JOIN flashcards f ON f.id = rs.flashcard_id
+    INNER JOIN study_sets s ON s.id = f.study_set_id
+    WHERE rs.user_id = ? AND s.user_id = ?${setFilter}
+  `).bind(...values).first<{ due_count: number; new_count: number }>();
+}
+
+export async function getReviewSession(db: D1DatabaseLike, userId: string, studySetId: string | null, timezoneOffsetMinutes = 0, now = Date.now()): Promise<ReviewSession> {
+  if (studySetId) {
+    if (!ID_PATTERN.test(studySetId)) throw new StudyPersistenceError("Study set not found.", 404);
+    await ownedStudySet(db, userId, studySetId);
+  }
+  const setFilter = studySetId ? " AND f.study_set_id = ?" : "";
+  const scheduledValues: unknown[] = [userId, userId, now];
+  if (studySetId) scheduledValues.push(studySetId);
+  scheduledValues.push(REVIEW_SESSION_LIMIT);
+  const scheduled = await db.prepare(`
+    SELECT rs.*, f.study_set_id, s.title AS study_set_title, f.question, f.answer, f.position
+    FROM flashcard_review_states rs
+    INNER JOIN flashcards f ON f.id = rs.flashcard_id
+    INNER JOIN study_sets s ON s.id = f.study_set_id
+    WHERE rs.user_id = ? AND s.user_id = ? AND rs.next_review_at IS NOT NULL AND rs.next_review_at <= ?${setFilter}
+    ORDER BY CASE rs.status WHEN 'learning' THEN 0 WHEN 'review' THEN 1 ELSE 2 END, rs.next_review_at ASC, rs.flashcard_id ASC
+    LIMIT ?
+  `).bind(...scheduledValues).all<ReviewCardRow>();
+
+  const newLimit = Math.min(DAILY_NEW_CARD_LIMIT, Math.max(0, REVIEW_SESSION_LIMIT - scheduled.results.length));
+  let newCards: ReviewCardRow[] = [];
+  if (newLimit > 0) {
+    const newValues: unknown[] = [userId, userId];
+    if (studySetId) newValues.push(studySetId);
+    newValues.push(newLimit);
+    newCards = (await db.prepare(`
+      SELECT rs.*, f.study_set_id, s.title AS study_set_title, f.question, f.answer, f.position
+      FROM flashcard_review_states rs
+      INNER JOIN flashcards f ON f.id = rs.flashcard_id
+      INNER JOIN study_sets s ON s.id = f.study_set_id
+      WHERE rs.user_id = ? AND s.user_id = ? AND rs.status = 'new'${setFilter}
+      ORDER BY rs.created_at ASC, f.position ASC, rs.flashcard_id ASC
+      LIMIT ?
+    `).bind(...newValues).all<ReviewCardRow>()).results;
+  }
+
+  const [counts, reviewedToday] = await Promise.all([
+    reviewCountsForScope(db, userId, studySetId, now),
+    (() => {
+      const day = localDayBounds(now, timezoneOffsetMinutes);
+      const values: unknown[] = [userId, userId, day.start, day.end];
+      const filter = studySetId ? " AND f.study_set_id = ?" : "";
+      if (studySetId) values.push(studySetId);
+      return db.prepare(`
+        SELECT COUNT(*) AS count
+        FROM flashcard_review_events re
+        INNER JOIN flashcards f ON f.id = re.flashcard_id
+        INNER JOIN study_sets s ON s.id = f.study_set_id
+        WHERE re.user_id = ? AND s.user_id = ? AND re.reviewed_at >= ? AND re.reviewed_at < ?${filter}
+      `).bind(...values).first<{ count: number }>();
+    })(),
+  ]);
+  const availability = reviewAvailability(Number(counts?.due_count ?? 0), Number(counts?.new_count ?? 0));
+  const cards = [...scheduled.results, ...newCards].map(reviewCardFromRow);
+  return {
+    cards,
+    summary: {
+      ...availability,
+      sessionCardCount: cards.length,
+      reviewedToday: Number(reviewedToday?.count ?? 0),
+      studySetId,
+    },
+  };
+}
+
+export type SaveFlashcardReviewInput = {
+  flashcardId: string;
+  clientReviewKey: string;
+  rating: ReviewRating;
+};
+
+export function parseFlashcardReviewInput(value: unknown): SaveFlashcardReviewInput {
+  const row = objectValue(value);
+  const rating = row.rating;
+  if (rating !== "again" && rating !== "hard" && rating !== "good" && rating !== "easy") {
+    throw new StudyPersistenceError("Review rating is invalid.", 400);
+  }
+  return {
+    flashcardId: identifier(row.flashcardId, "Flashcard")!,
+    clientReviewKey: identifier(row.clientReviewKey, "Review key")!,
+    rating,
+  };
+}
+
+export async function saveFlashcardReview(db: D1DatabaseLike, userId: string, rawInput: unknown, reviewedAt = Date.now()) {
+  const input = parseFlashcardReviewInput(rawInput);
+  const existingEvent = await db.prepare("SELECT id, flashcard_id, rating, previous_interval_days, new_interval_days, reviewed_at FROM flashcard_review_events WHERE user_id = ? AND client_review_key = ? LIMIT 1")
+    .bind(userId, input.clientReviewKey).first<ReviewEventRow>();
+  if (existingEvent) {
+    if (existingEvent.flashcard_id !== input.flashcardId || existingEvent.rating !== input.rating) {
+      throw new StudyPersistenceError("Review key has already been used.", 409);
+    }
+    return { eventId: existingEvent.id, flashcardId: existingEvent.flashcard_id, rating: existingEvent.rating, previousIntervalDays: existingEvent.previous_interval_days, newIntervalDays: existingEvent.new_interval_days, reviewedAt: existingEvent.reviewed_at, duplicate: true };
+  }
+
+  const current = await db.prepare(`
+    SELECT rs.*
+    FROM flashcard_review_states rs
+    INNER JOIN flashcards f ON f.id = rs.flashcard_id
+    INNER JOIN study_sets s ON s.id = f.study_set_id
+    WHERE rs.flashcard_id = ? AND rs.user_id = ? AND s.user_id = ?
+    LIMIT 1
+  `).bind(input.flashcardId, userId, userId).first<ReviewStateRow>();
+  if (!current) throw new StudyPersistenceError("Flashcard not found.", 404);
+
+  const next = calculateNextReview({
+    status: current.status,
+    easeFactor: Number(current.ease_factor),
+    intervalDays: Number(current.interval_days),
+    repetitions: Number(current.repetitions),
+    totalReviews: Number(current.total_reviews),
+    correctReviews: Number(current.correct_reviews),
+    incorrectReviews: Number(current.incorrect_reviews),
+  }, input.rating, reviewedAt);
+  const eventId = crypto.randomUUID();
+  const statements = [
+    db.prepare("INSERT INTO flashcard_review_events (id, flashcard_id, user_id, client_review_key, rating, previous_interval_days, new_interval_days, reviewed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(eventId, input.flashcardId, userId, input.clientReviewKey, input.rating, current.interval_days, next.intervalDays, reviewedAt),
+    db.prepare("UPDATE flashcard_review_states SET status = ?, ease_factor = ?, interval_days = ?, repetitions = ?, last_reviewed_at = ?, next_review_at = ?, total_reviews = ?, correct_reviews = ?, incorrect_reviews = ?, updated_at = ? WHERE flashcard_id = ? AND user_id = ?")
+      .bind(next.status, next.easeFactor, next.intervalDays, next.repetitions, next.lastReviewedAt, next.nextReviewAt, next.totalReviews, next.correctReviews, next.incorrectReviews, reviewedAt, input.flashcardId, userId),
+  ];
+  try {
+    await db.batch(statements);
+    return { eventId, flashcardId: input.flashcardId, rating: input.rating, previousIntervalDays: Number(current.interval_days), newIntervalDays: next.intervalDays, reviewedAt, nextReviewAt: next.nextReviewAt, duplicate: false };
+  } catch (error) {
+    const duplicate = await db.prepare("SELECT id, flashcard_id, rating, previous_interval_days, new_interval_days, reviewed_at FROM flashcard_review_events WHERE user_id = ? AND client_review_key = ? LIMIT 1")
+      .bind(userId, input.clientReviewKey).first<ReviewEventRow>();
+    if (duplicate && duplicate.flashcard_id === input.flashcardId && duplicate.rating === input.rating) {
+      return { eventId: duplicate.id, flashcardId: duplicate.flashcard_id, rating: duplicate.rating, previousIntervalDays: duplicate.previous_interval_days, newIntervalDays: duplicate.new_interval_days, reviewedAt: duplicate.reviewed_at, duplicate: true };
+    }
+    throw error;
+  }
 }
 
 export async function getQuizAttemptDetails(db: D1DatabaseLike, userId: string, id: string): Promise<SavedQuizAttempt> {

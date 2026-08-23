@@ -8,8 +8,11 @@ import {
   deleteStudySet,
   getDashboardSummary,
   getQuizAttemptDetails,
+  getReviewSession,
   getStudySet,
+  parseFlashcardReviewInput,
   renameStudySet,
+  saveFlashcardReview,
   saveQuizAttempt,
   saveStudySet,
 } from "../app/services/studyPersistence.ts";
@@ -137,7 +140,7 @@ function pdfFlashcardPayload() {
 
 async function createHarness() {
   const database = new LocalD1Database();
-  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql"]) {
+  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql"]) {
     const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
   }
@@ -145,22 +148,30 @@ async function createHarness() {
   async function request(path, { identity, method = "GET", body } = {}) {
     if (!identity) return Response.json({ error: "Sign in to save and access study sets." }, { status: 401 });
     try {
-      if (path === "/api/study-sets" && method === "POST") {
+      const url = new URL(path, "http://local.test");
+      const pathname = url.pathname;
+      if (pathname === "/api/study-sets" && method === "POST") {
         const saved = await saveStudySet(database, identity.userId, body);
         return Response.json(saved, { status: saved.duplicate ? 200 : 201 });
       }
-      if (path === "/api/quiz-attempts" && method === "POST") {
+      if (pathname === "/api/quiz-attempts" && method === "POST") {
         const saved = await saveQuizAttempt(database, identity.userId, body);
         return Response.json(saved, { status: saved.duplicate ? 200 : 201 });
       }
-      if (path === "/api/dashboard" && method === "GET") {
-        return Response.json(await getDashboardSummary(database, identity.userId));
+      if (pathname === "/api/dashboard" && method === "GET") {
+        return Response.json(await getDashboardSummary(database, identity.userId, 6, 5, Number(url.searchParams.get("timezoneOffset") ?? 0)));
       }
-      const attemptId = path.match(/^\/api\/quiz-attempts\/([^/]+)$/)?.[1];
+      if (pathname === "/api/reviews" && method === "GET") {
+        return Response.json(await getReviewSession(database, identity.userId, url.searchParams.get("studySetId"), Number(url.searchParams.get("timezoneOffset") ?? 0)));
+      }
+      if (pathname === "/api/reviews" && method === "POST") {
+        return Response.json(await saveFlashcardReview(database, identity.userId, body));
+      }
+      const attemptId = pathname.match(/^\/api\/quiz-attempts\/([^/]+)$/)?.[1];
       if (attemptId && method === "GET") {
         return Response.json(await getQuizAttemptDetails(database, identity.userId, attemptId));
       }
-      const id = path.match(/^\/api\/study-sets\/([^/]+)$/)?.[1];
+      const id = pathname.match(/^\/api\/study-sets\/([^/]+)$/)?.[1];
       if (!id) return Response.json({ error: "Not found" }, { status: 404 });
       if (method === "GET") return Response.json(await getStudySet(database, identity.userId, id));
       if (method === "PATCH") return Response.json(await renameStudySet(database, identity.userId, id, body));
@@ -267,14 +278,84 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
   assert.equal(dashboard.progress.averageScore, 50);
   assert.equal(dashboard.studySets.find((set) => set.id === studySetId).quizQuestionCount, 4);
   assert.equal(dashboard.studySets.find((set) => set.id === pdfSetId).flashcardCount, 4);
+  assert.equal(dashboard.studySets.find((set) => set.id === pdfSetId).reviewNewCount, 4);
+  assert.deepEqual(dashboard.review, { dueCount: 0, newCount: 4, newAvailableCount: 4, sessionCardCount: 4, remainingDueCount: 0, reviewedToday: 0 });
   assert.equal(JSON.stringify(dashboard).includes("Selected page content about forces"), false, "dashboard summaries must omit source text");
   assert.deepEqual(await (await request("/api/dashboard", { identity: userB })).json(), {
-    studySets: [], recentAttempts: [], progress: { totalStudySets: 0, totalAttempts: 0, averageScore: null },
+    studySets: [], recentAttempts: [], progress: { totalStudySets: 0, totalAttempts: 0, averageScore: null }, review: { dueCount: 0, newCount: 0, newAvailableCount: 0, sessionCardCount: 0, remainingDueCount: 0, reviewedToday: 0 },
   });
 
   const removePdf = await request(`/api/study-sets/${pdfSetId}`, { identity: userA, method: "DELETE" });
   assert.equal(removePdf.status, 204);
   assert.equal(database.count("flashcards"), 0);
+  assert.equal(database.count("flashcard_review_states"), 0);
+});
+
+test("existing flashcards migrate as new without regeneration", async () => {
+  const database = new LocalD1Database();
+  for (const name of ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql"]) {
+    const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
+    for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
+  }
+  const createdAt = Date.parse("2026-08-01T00:00:00.000Z");
+  database.sqlite.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_word_count, studied_word_count, created_at, updated_at) VALUES (?, ?, ?, ?, 'manual', ?, 5, 5, ?, ?)")
+    .run("legacy_set_123", userA.userId, "legacy_save_123", "Legacy deck", "Older saved flashcards remain available", createdAt, createdAt);
+  for (let index = 0; index < 4; index += 1) database.sqlite.prepare("INSERT INTO flashcards (id, study_set_id, question, answer, position, created_at) VALUES (?, 'legacy_set_123', ?, ?, ?, ?)").run(`legacy_card_${index}`, `Question ${index}`, `Answer ${index}`, index, createdAt);
+  const migration = await readFile(new URL("../drizzle/0003_equal_captain_marvel.sql", import.meta.url), "utf8");
+  for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
+  const states = database.sqlite.prepare("SELECT status, interval_days, next_review_at, total_reviews FROM flashcard_review_states ORDER BY flashcard_id").all();
+  assert.equal(states.length, 4);
+  assert.ok(states.every((state) => state.status === "new" && state.interval_days === 0 && state.next_review_at === null && state.total_reviews === 0));
+  assert.equal((await getReviewSession(database, userA.userId, "legacy_set_123", 0, createdAt)).cards.length, 4);
+});
+
+test("daily and deck review sessions enforce limits, ownership, deterministic saves, and cascades", async () => {
+  const { database, request } = await createHarness();
+  const flashcards = Array.from({ length: 70 }, (_, index) => ({ question: `Review question ${index}?`, answer: `Review answer ${index}` }));
+  const created = await request("/api/study-sets", { identity: userA, method: "POST", body: { ...pdfFlashcardPayload(), clientSaveKey: "review_large_deck_123", flashcards } });
+  const { studySetId } = await created.json();
+  assert.equal(database.count("flashcard_review_states"), 70);
+
+  const initial = await (await request(`/api/reviews?studySetId=${studySetId}`, { identity: userA })).json();
+  assert.equal(initial.cards.length, 20);
+  assert.equal(initial.summary.newCount, 70);
+  assert.equal(initial.summary.newAvailableCount, 20);
+  assert.ok(initial.cards.every((card) => card.studySetId === studySetId && card.reviewState.status === "new"));
+  assert.equal((await request(`/api/reviews?studySetId=${studySetId}`, { identity: userB })).status, 404);
+
+  const first = initial.cards[0];
+  const reviewBody = { flashcardId: first.id, clientReviewKey: "review_event_owner_123", rating: "good" };
+  const saved = await request("/api/reviews", { identity: userA, method: "POST", body: reviewBody });
+  assert.equal(saved.status, 200);
+  const savedResult = await saved.json();
+  assert.equal(savedResult.newIntervalDays, 1);
+  assert.equal(savedResult.duplicate, false);
+  const state = database.sqlite.prepare("SELECT status, interval_days, repetitions, total_reviews, correct_reviews, next_review_at FROM flashcard_review_states WHERE flashcard_id = ?").get(first.id);
+  assert.deepEqual({ status: state.status, interval: state.interval_days, repetitions: state.repetitions, total: state.total_reviews, correct: state.correct_reviews }, { status: "learning", interval: 1, repetitions: 1, total: 1, correct: 1 });
+  assert.ok(state.next_review_at > Date.now());
+  assert.equal(database.count("flashcard_review_events"), 1);
+
+  const duplicate = await request("/api/reviews", { identity: userA, method: "POST", body: reviewBody });
+  assert.equal((await duplicate.json()).duplicate, true);
+  assert.equal(database.count("flashcard_review_events"), 1);
+  assert.equal((await request("/api/reviews", { identity: userB, method: "POST", body: { ...reviewBody, clientReviewKey: "foreign_review_123" } })).status, 404);
+  assert.throws(() => parseFlashcardReviewInput({ flashcardId: first.id, clientReviewKey: "invalid_rating_123", rating: "perfect" }), /rating is invalid/i);
+
+  const after = await (await request(`/api/reviews?studySetId=${studySetId}`, { identity: userA })).json();
+  assert.equal(after.cards.some((card) => card.id === first.id), false);
+  assert.equal(after.summary.newCount, 69);
+
+  const overdueIds = database.sqlite.prepare("SELECT flashcard_id FROM flashcard_review_states WHERE status = 'new' ORDER BY created_at, flashcard_id LIMIT 60").all().map((row) => row.flashcard_id);
+  for (let index = 0; index < overdueIds.length; index += 1) database.sqlite.prepare("UPDATE flashcard_review_states SET status = ?, next_review_at = ? WHERE flashcard_id = ?").run(index % 2 ? "review" : "learning", Date.now() - (index + 1) * 86_400_000, overdueIds[index]);
+  const dueSession = await (await request(`/api/reviews?studySetId=${studySetId}`, { identity: userA })).json();
+  assert.equal(dueSession.cards.length, 50);
+  assert.equal(dueSession.summary.dueCount, 60);
+  assert.equal(dueSession.summary.remainingDueCount, 10);
+  assert.equal(dueSession.cards[0].reviewState.status, "learning");
+
+  const removed = await request(`/api/study-sets/${studySetId}`, { identity: userA, method: "DELETE" });
+  assert.equal(removed.status, 204);
+  assert.deepEqual({ cards: database.count("flashcards"), states: database.count("flashcard_review_states"), events: database.count("flashcard_review_events") }, { cards: 0, states: 0, events: 0 });
 });
 
 test("dashboard limits and sorts recent sets and quiz retakes without N+1 detail payloads", async () => {

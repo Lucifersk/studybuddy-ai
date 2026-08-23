@@ -1,4 +1,4 @@
-import type { Flashcard, GenerationSettings, MaterialSource, PdfExtractionMethod, QuizQuestion } from "../types";
+import type { Flashcard, FlashcardReviewState, GenerationSettings, MaterialSource, PdfExtractionMethod, QuizQuestion } from "../types";
 
 export type DashboardStudySet = {
   id: string;
@@ -8,6 +8,8 @@ export type DashboardStudySet = {
   flashcardCount: number;
   quizQuestionCount: number;
   latestScore: number | null;
+  reviewDueCount: number;
+  reviewNewCount: number;
   createdAt: string;
   updatedAt: string;
   lastStudiedAt: string;
@@ -31,6 +33,27 @@ export type DashboardData = {
     totalAttempts: number;
     averageScore: number | null;
   };
+  review: {
+    dueCount: number;
+    newCount: number;
+    newAvailableCount: number;
+    sessionCardCount: number;
+    remainingDueCount: number;
+    reviewedToday: number;
+  };
+};
+
+export type ReviewFlashcard = Flashcard & {
+  id: string;
+  studySetId: string;
+  studySetTitle: string;
+  position: number;
+  reviewState: FlashcardReviewState;
+};
+
+export type ReviewSession = {
+  cards: ReviewFlashcard[];
+  summary: DashboardData["review"] & { studySetId: string | null };
 };
 
 export type SavedStudySet = {
@@ -54,6 +77,11 @@ export type SavedStudySet = {
   flashcards: Array<Flashcard & { id: string; position: number }>;
   quiz: Array<QuizQuestion & { id: string; position: number }>;
   latestAttempt: DashboardQuizAttempt | null;
+  review: {
+    dueCount: number;
+    newCount: number;
+    readyCount: number;
+  };
 };
 
 export type SavedQuizAttempt = {

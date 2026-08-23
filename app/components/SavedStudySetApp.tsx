@@ -115,7 +115,8 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, user, signInPat
             {(studySet.studySet.generationSettings || extractionLabel(studySet.studySet.extractionMethod)) && <div className="generation-metadata" aria-label="Study set metadata">{extractionLabel(studySet.studySet.extractionMethod) && <span>{extractionLabel(studySet.studySet.extractionMethod)}</span>}{studySet.studySet.generationSettings && <><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></>}</div>}
             {studySet.studySet.sourceText && <div className="source-preview"><small>Source preview</small><p>{sourcePreview(studySet.studySet.sourceText)}</p></div>}
             <div className="saved-actions">
-              <button className="primary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Review flashcards <span>→</span></button>
+              {studySet.review.readyCount > 0 ? <a className="primary-button link-button" href={`/review?studySet=${encodeURIComponent(studySetId)}`}>Review Due Cards ({studySet.review.readyCount}) <span>→</span></a> : <button className="primary-button" disabled>No cards due right now</button>}
+              <button className="secondary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Study All Flashcards</button>
               <button className="secondary-button" disabled={!studySet.quiz.length} onClick={retryQuiz}>Take quiz</button>
               {studySet.latestAttempt && <a className="text-link" href={`/study/${encodeURIComponent(studySetId)}?attempt=${encodeURIComponent(studySet.latestAttempt.id)}`}>View latest result</a>}
             </div>

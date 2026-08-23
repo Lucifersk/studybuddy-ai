@@ -29,6 +29,7 @@ function firstName(user: ChatGPTUser) {
 }
 
 function StudySetCard({ set, signInPath, onRenamed, onDeleted }: { set: DashboardStudySet; signInPath: string; onRenamed: (title: string, updatedAt: string) => void; onDeleted: () => void }) {
+  const readyCount = Math.min(50, set.reviewDueCount + Math.min(20, set.reviewNewCount));
   return (
     <article className="dashboard-set-card">
       <div className={`source-icon ${set.sourceType}`} aria-hidden="true">{set.sourceType === "pdf" ? "PDF" : "Aa"}</div>
@@ -38,6 +39,7 @@ function StudySetCard({ set, signInPath, onRenamed, onDeleted }: { set: Dashboar
         <div className="set-counts">
           <span>{set.flashcardCount} flashcard{set.flashcardCount === 1 ? "" : "s"}</span>
           <span>{set.quizQuestionCount} quiz question{set.quizQuestionCount === 1 ? "" : "s"}</span>
+          {readyCount > 0 && <span className="set-review-count">{readyCount} ready to review</span>}
         </div>
       </div>
       <div className="set-card-actions">
@@ -134,10 +136,20 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
 
         {data && (
           <>
+            <section className="daily-review-card" aria-labelledby="daily-review-heading">
+              <div className="daily-review-icon" aria-hidden="true">↻</div>
+              <div className="daily-review-copy">
+                <span className="step-label">Daily practice</span>
+                <h2 id="daily-review-heading">Today’s Review</h2>
+                {data.review.sessionCardCount > 0 ? <p><b>{data.review.sessionCardCount} cards ready</b><span>{data.review.dueCount} due · {data.review.newAvailableCount} new{data.review.remainingDueCount > 0 ? ` · ${data.review.remainingDueCount} more due` : ""}</span></p> : <p><b>You’re caught up for today.</b><span>{data.review.reviewedToday ? `${data.review.reviewedToday} reviewed today` : "New and due cards will appear here."}</span></p>}
+              </div>
+              {data.review.sessionCardCount > 0 ? <Link className="primary-button link-button" href="/review">Start Review <span>→</span></Link> : <span className="daily-review-done">✓ Done for now</span>}
+            </section>
             <div className="progress-summary" aria-label="Study progress">
               <article><small>Study sets</small><b>{data.progress.totalStudySets}</b></article>
               <article><small>Quiz attempts</small><b>{data.progress.totalAttempts}</b></article>
               <article><small>Average score</small><b>{data.progress.averageScore === null ? "—" : `${data.progress.averageScore}%`}</b></article>
+              <article><small>Reviewed today</small><b>{data.review.reviewedToday}</b></article>
             </div>
 
             {data.studySets.length === 0 ? (

@@ -72,6 +72,22 @@ export type Flashcard = {
   answer: string;
 };
 
+export type ReviewRating = "again" | "hard" | "good" | "easy";
+export type ReviewStatus = "new" | "learning" | "review";
+
+export type FlashcardReviewState = {
+  flashcardId: string;
+  status: ReviewStatus;
+  easeFactor: number;
+  intervalDays: number;
+  repetitions: number;
+  lastReviewedAt: string | null;
+  nextReviewAt: string | null;
+  totalReviews: number;
+  correctReviews: number;
+  incorrectReviews: number;
+};
+
 export type QuizQuestion = {
   question: string;
   options: string[];

@@ -68,6 +68,13 @@ test("protects dashboard routes and server-renders authenticated navigation with
   const detail = await render(identity, "/study/study_set_example_123");
   assert.equal(detail.status, 200);
   assert.match(await detail.text(), /Loading your saved study set/i);
+
+  const guestReview = await render(undefined, "/review");
+  assert.ok([302, 303, 307, 308].includes(guestReview.status));
+  assert.match(guestReview.headers.get("location") ?? "", /^\/signin-with-chatgpt\?return_to=%2Freview/);
+  const review = await render(identity, "/review");
+  assert.equal(review.status, 200);
+  assert.match(await review.text(), /Loading today’s review/i);
 });
 
 test("keeps Phase 2A large-PDF behavior wired into the app", async () => {
@@ -108,6 +115,33 @@ test("wires Phase 2G OCR as an explicit local fallback with durable extraction m
   assert.match(ocr, /for \(const selectedPage of selectedPages\)/);
   assert.match(persistence, /extraction_method/);
   assert.match(migration, /ADD `extraction_method` text/);
+});
+
+test("wires Phase 2H scheduled review through protected routes, deterministic logic, and saved cards", async () => {
+  const [reviewPage, reviewRoute, reviewApp, flashcards, scheduler, persistence, migration] = await Promise.all([
+    readFile(new URL("../app/review/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/api/reviews/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/ReviewApp.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/components/FlashcardScreen.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/utils/spacedRepetition.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/services/studyPersistence.ts", import.meta.url), "utf8"),
+    readFile(new URL("../drizzle/0003_equal_captain_marvel.sql", import.meta.url), "utf8"),
+  ]);
+  assert.match(reviewPage, /requireChatGPTUser\(returnTo\)/);
+  assert.match(reviewRoute, /authenticatedPersistenceContext/);
+  assert.match(reviewRoute, /saveFlashcardReview/);
+  assert.match(reviewApp, /loadReviewSessionRequest/);
+  assert.match(flashcards, /Again/);
+  assert.match(flashcards, /Reveal the answer before rating/);
+  assert.match(flashcards, /I didn’t know it/);
+  assert.match(flashcards, /I knew it/);
+  assert.match(scheduler, /calculateNextReview/);
+  assert.match(scheduler, /DAILY_NEW_CARD_LIMIT = 20/);
+  assert.match(scheduler, /REVIEW_SESSION_LIMIT = 50/);
+  assert.doesNotMatch(reviewRoute, /generate|Gemini|aiClient/i);
+  assert.match(persistence, /INNER JOIN study_sets s ON s\.id = f\.study_set_id/);
+  assert.match(migration, /INSERT INTO `flashcard_review_states`/);
+  assert.match(migration, /ON DELETE cascade/);
 });
 
 test("keeps auth identity server-side and preserves local study state across auth redirects", async () => {
@@ -175,7 +209,7 @@ test("wires Phase 2E management through protected APIs and shared accessible UI"
     readFile(new URL("../app/utils/studySetManagement.ts", import.meta.url), "utf8"),
     readFile(new URL("../drizzle/0000_strong_pride.sql", import.meta.url), "utf8"),
   ]);
-  assert.match(dashboardRoute, /getDashboardSummary\(db, user\.userId, 100, 5\)/);
+  assert.match(dashboardRoute, /getDashboardSummary\(db, user\.userId, 100, 5, timezoneOffset\)/);
   assert.match(detailRoute, /authenticatedPersistenceContext/);
   assert.match(detailRoute, /renameStudySet/);
   assert.match(detailRoute, /deleteStudySet/);

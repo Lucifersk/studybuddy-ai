@@ -1,5 +1,6 @@
 import type { SaveStudySetInput } from "./studyPersistence";
-import type { DashboardData, SavedQuizAttempt, SavedStudySet } from "./dashboardTypes";
+import type { DashboardData, ReviewSession, SavedQuizAttempt, SavedStudySet } from "./dashboardTypes";
+import type { ReviewRating } from "../types";
 
 export class PersistenceRequestError extends Error {
   readonly status: number;
@@ -36,7 +37,23 @@ export async function saveQuizAttemptRequest(payload: { studySetId: string; clie
 }
 
 export async function loadDashboardRequest() {
-  return responseJson<DashboardData>(await fetch("/api/dashboard", { cache: "no-store" }));
+  const timezoneOffset = new Date().getTimezoneOffset();
+  return responseJson<DashboardData>(await fetch(`/api/dashboard?timezoneOffset=${timezoneOffset}`, { cache: "no-store" }));
+}
+
+export async function loadReviewSessionRequest(studySetId: string | null) {
+  const query = new URLSearchParams({ timezoneOffset: String(new Date().getTimezoneOffset()) });
+  if (studySetId) query.set("studySetId", studySetId);
+  return responseJson<ReviewSession>(await fetch(`/api/reviews?${query}`, { cache: "no-store" }));
+}
+
+export async function saveFlashcardReviewRequest(payload: { flashcardId: string; clientReviewKey: string; rating: ReviewRating }) {
+  const response = await fetch("/api/reviews", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return responseJson<{ eventId: string; flashcardId: string; rating: ReviewRating; previousIntervalDays: number; newIntervalDays: number; reviewedAt: number; nextReviewAt?: number; duplicate: boolean }>(response);
 }
 
 export async function loadStudySetRequest(id: string) {
