@@ -178,12 +178,28 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     window.sessionStorage.setItem(`buddy-ai:done-for-today:${data.retention.localDate}`, "1");
     setDoneForToday(true);
     trackProductEvent("done_for_today", { plan: data.planOverview?.plan.type || "free", eventContext: data.retention.today.caughtUp ? "caught_up" : data.retention.returnReason });
+    void fetch("/api/notifications/day-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ localDate: data.retention.localDate, done: true }) });
   }
 
   function resumeToday() {
     if (!data?.retention) return;
     window.sessionStorage.removeItem(`buddy-ai:done-for-today:${data.retention.localDate}`);
     setDoneForToday(false);
+    void fetch("/api/notifications/day-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ localDate: data.retention.localDate, done: false }) });
+  }
+
+  function dismissReminder() {
+    const id = data?.notification?.id;
+    if (!id) return;
+    setData((current) => current ? { ...current, notification: null } : current);
+    void fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  function openReminder() {
+    const current = data?.notification;
+    if (!current?.id) return;
+    void fetch(`/api/notifications/${encodeURIComponent(current.id)}`, { method: "PATCH" });
+    trackProductEvent("reminder_opened", { eventContext: current.type === "due_review" ? "due_review_reminder" : current.type === "study_plan" ? "study_plan_reminder" : current.type === "exam" ? "exam_reminder" : current.type === "mistake_review" ? "mistake_reminder" : current.type === "weak_topic" ? "weak_topic_reminder" : current.type === "weekly_progress" ? "weekly_summary" : "inactivity_reminder" });
   }
 
   function postponeContinuation() {
@@ -201,6 +217,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
           <div className="welcome-actions">{hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}<Link className="secondary-button link-button" href="/?new=1">＋ New Study</Link></div>
         </header>}
         {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
+        {data?.notification && !doneForToday && <aside className="study-reminder" aria-label="Study reminder"><div><span className="step-label">Study reminder</span><h2>{data.notification.title}</h2><p>{data.notification.body}</p></div><div><Link className="secondary-button link-button" href={data.notification.actionHref} onClick={openReminder}>{data.notification.actionLabel}</Link><button type="button" className="reminder-dismiss" onClick={dismissReminder} aria-label="Dismiss study reminder">Dismiss</button></div></aside>}
 
         {!onboarding && !data && !error && <div className="dashboard-loading" role="status" aria-label="Loading dashboard"><i /><i /><i /></div>}
         {error && <div className="dashboard-error" role="alert"><b>Dashboard couldn’t load</b><p>{error}</p><button className="secondary-button" onClick={load}>Try again</button></div>}

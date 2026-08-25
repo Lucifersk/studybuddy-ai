@@ -134,6 +134,13 @@
       "when": 1787685141993,
       "tag": "0018_silky_swarm",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1787687433364,
+      "tag": "0019_shallow_taskmaster",
+      "breakpoints": true
     }
   ]
 }

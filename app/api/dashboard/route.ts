@@ -7,6 +7,7 @@ import { getMistakeDashboardSummary } from "../../services/mistakePersistence";
 import { actorForUser, resolveAuthenticatedPlan } from "../../services/usagePersistence";
 import { getPlanOverview } from "../../services/planPersistence";
 import { getRetentionDashboard, retentionLocalDate } from "../../services/retentionPersistence";
+import { syncInAppReminder } from "../../services/notificationPersistence";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,8 @@ export async function GET(request: Request) {
     const planOverview = await getPlanOverview(db, actorForUser(user.userId, planType), now);
     const merged = { ...data, lectures, learningInsights, todayPlan, mistakes, planOverview, progress: { ...data.progress, totalLectures: lectures.length } };
     const retention = await getRetentionDashboard(db, user.userId, { dashboard: merged, lectures, learningInsights, todayPlan, mistakes, planOverview }, timezoneOffset, now);
-    return Response.json({ ...merged, retention });
+    const notification = await syncInAppReminder(db, user, retention, now);
+    return Response.json({ ...merged, retention, notification });
   } catch (error) {
     return persistenceErrorResponse(error, "We couldn't load your dashboard.");
   }

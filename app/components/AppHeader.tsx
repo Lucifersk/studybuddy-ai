@@ -6,7 +6,7 @@ type Props = {
   user: ChatGPTUser | null;
   signInPath: string;
   signOutPath: string;
-  active?: "home" | "dashboard" | "progress" | "plan" | "mistakes";
+  active?: "home" | "dashboard" | "progress" | "plan" | "mistakes" | "settings";
   onBrandClick?: () => void;
   onNewStudy?: () => void;
   onNavigate?: () => void;
@@ -32,6 +32,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
               <a className={active === "progress" ? "active" : ""} href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</a>
               <a className={active === "mistakes" ? "active" : ""} href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistakes</a>
               <a className={active === "plan" ? "active" : ""} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</a>
+              <a className={active === "settings" ? "active" : ""} href="/settings/notifications" onClick={onNavigate} aria-current={active === "settings" ? "page" : undefined}>Settings</a>
               <a href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
             </div>
             <details className="mobile-nav">
@@ -42,6 +43,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
                 <a href="/progress" onClick={onNavigate} aria-current={active === "progress" ? "page" : undefined}>Progress</a>
                 <a href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistake Notebook</a>
                 <a href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</a>
+                <a href="/settings/notifications" onClick={onNavigate} aria-current={active === "settings" ? "page" : undefined}>Notification Settings</a>
                 <a href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
                 <a href="/pricing" onClick={onNavigate}>Pricing</a>
               </div>

@@ -816,13 +816,92 @@ export const productEvents = sqliteTable("product_events", {
     "mistake_review_started",
     "done_for_today",
     "returning_user_opened",
+    "reminder_eligible",
+    "reminder_sent",
+    "reminder_suppressed",
+    "reminder_opened",
+    "notification_settings_updated",
+    "email_reminders_enabled",
+    "email_reminders_disabled",
   ] }).notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture", "sample"] }),
   studyMode: text("study_mode", { enum: ["flashcards", "quiz", "lecture-notes", "transcription"] }),
   plan: text("plan", { enum: ["guest", "free", "pro"] }),
-  eventContext: text("event_context", { enum: ["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard", "today_dashboard", "due_reviews", "study_plan", "weak_topic", "mistakes", "unfinished_study", "exam_preparation", "caught_up", "none"] }),
+  eventContext: text("event_context", { enum: ["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard", "today_dashboard", "due_reviews", "study_plan", "weak_topic", "mistakes", "unfinished_study", "exam_preparation", "caught_up", "notification_settings", "due_review_reminder", "study_plan_reminder", "exam_reminder", "mistake_reminder", "weak_topic_reminder", "inactivity_reminder", "weekly_summary", "none"] }),
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   uniqueIndex("product_events_actor_name_unique").on(table.actorKey, table.eventName),
   index("product_events_user_created_idx").on(table.userId, table.createdAt),
+]);
+
+export const notificationPreferences = sqliteTable("notification_preferences", {
+  userId: text("user_id").primaryKey(),
+  accountEmail: text("account_email"),
+  paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+  inAppEnabled: integer("in_app_enabled", { mode: "boolean" }).notNull().default(true),
+  emailEnabled: integer("email_enabled", { mode: "boolean" }).notNull().default(false),
+  dueReviewEnabled: integer("due_review_enabled", { mode: "boolean" }).notNull().default(true),
+  studyPlanEnabled: integer("study_plan_enabled", { mode: "boolean" }).notNull().default(true),
+  examReminderEnabled: integer("exam_reminder_enabled", { mode: "boolean" }).notNull().default(true),
+  mistakeReviewEnabled: integer("mistake_review_enabled", { mode: "boolean" }).notNull().default(true),
+  weeklySummaryEnabled: integer("weekly_summary_enabled", { mode: "boolean" }).notNull().default(false),
+  quietHoursEnabled: integer("quiet_hours_enabled", { mode: "boolean" }).notNull().default(true),
+  quietHoursStart: text("quiet_hours_start").notNull().default("22:00"),
+  quietHoursEnd: text("quiet_hours_end").notNull().default("07:00"),
+  preferredReminderTime: text("preferred_reminder_time").notNull().default("08:00"),
+  timezone: text("timezone").notNull().default("UTC"),
+  timezoneOffsetMinutes: integer("timezone_offset_minutes").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("notification_preferences_email_due_idx").on(table.emailEnabled, table.paused, table.updatedAt),
+]);
+
+export const notificationDayStates = sqliteTable("notification_day_states", {
+  userId: text("user_id").notNull(),
+  localDate: text("local_date").notNull(),
+  doneForToday: integer("done_for_today", { mode: "boolean" }).notNull().default(true),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("notification_day_states_user_date_unique").on(table.userId, table.localDate),
+]);
+
+export const inAppNotifications = sqliteTable("in_app_notifications", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  type: text("type", { enum: ["due_review", "study_plan", "exam", "mistake_review", "weak_topic", "inactivity", "weekly_progress"] }).notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  actionLabel: text("action_label").notNull(),
+  actionHref: text("action_href").notNull(),
+  dedupeKey: text("dedupe_key").notNull(),
+  readAt: integer("read_at"),
+  dismissedAt: integer("dismissed_at"),
+  createdAt: integer("created_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+}, (table) => [
+  uniqueIndex("in_app_notifications_dedupe_unique").on(table.dedupeKey),
+  index("in_app_notifications_user_expiry_idx").on(table.userId, table.expiresAt),
+]);
+
+export const notificationDeliveries = sqliteTable("notification_deliveries", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  type: text("type").notNull(),
+  channel: text("channel", { enum: ["email", "in_app"] }).notNull(),
+  localDate: text("local_date").notNull(),
+  scheduledFor: integer("scheduled_for").notNull(),
+  sentAt: integer("sent_at"),
+  status: text("status", { enum: ["pending", "sent", "failed", "suppressed"] }).notNull(),
+  dedupeKey: text("dedupe_key").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  nextAttemptAt: integer("next_attempt_at"),
+  providerMessageId: text("provider_message_id"),
+  providerErrorCode: text("provider_error_code"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("notification_deliveries_dedupe_unique").on(table.dedupeKey),
+  index("notification_deliveries_user_date_idx").on(table.userId, table.localDate, table.channel, table.status),
+  index("notification_deliveries_retry_idx").on(table.status, table.nextAttemptAt),
 ]);

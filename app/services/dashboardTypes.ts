@@ -3,6 +3,7 @@ import type { LearningInsightsSummary } from "./learningAnalyticsTypes";
 import type { StudyPlanTodaySummary } from "./studyPlanTypes";
 import type { PlanOverview } from "./planPersistence";
 import type { RetentionDashboard } from "./retentionTypes";
+import type { StudyReminder } from "./notificationTypes";
 
 export type DashboardStudySet = {
   id: string;
@@ -68,6 +69,7 @@ export type DashboardData = {
   mistakes?: { unresolved: number; repeated: number; top: Array<{ id: string; topicTitle: string; prompt: string; mistakeCount: number }> };
   planOverview?: PlanOverview;
   retention?: RetentionDashboard;
+  notification?: StudyReminder | null;
 };
 
 export type ReviewFlashcard = Flashcard & {

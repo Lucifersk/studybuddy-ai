@@ -25,5 +25,5 @@ interface D1Database {
 }
 
 declare module "cloudflare:workers" {
-  export const env: { DB: D1Database };
+  export const env: { DB: D1Database; RESEND_API_KEY?: string; BUDDY_REMINDER_FROM_EMAIL?: string; REMINDER_JOB_SECRET?: string; BUDDY_APP_URL?: string };
 }
