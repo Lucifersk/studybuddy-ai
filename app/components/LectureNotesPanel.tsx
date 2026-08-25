@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { LectureNotesConcept, LectureNotesDepth, LectureNotesDocument, SavedLectureNotes } from "../services/lectureNotesTypes";
 import { generateLectureNotesRequest, saveLectureNotesRequest, TranscriptionRequestError } from "../services/lectureClient";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Settings = { depth: LectureNotesDepth; subject: string; examType: string; includeBuddyExamples: boolean };
 type RestoredNotes = { notes: LectureNotesDocument; settings: Settings; provider: string; model: string | null };
@@ -62,6 +63,8 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
     try {
       const result = await generateLectureNotesRequest({ ...(lectureId ? { lectureId } : { transcript }), ...settings, generationRequestId: crypto.randomUUID() });
       setNotes(result.notes); setProvider(result.provider); setModel(result.model); setStatus("idle"); setRevealed(new Set());
+      trackProductEvent("first_generation_completed", { sourceType: "lecture", studyMode: "lecture-notes" });
+      trackProductEvent("first_value_reached", { sourceType: "lecture", studyMode: "lecture-notes" });
     } catch (caught) {
       setStatus("idle");
       setError(caught instanceof TranscriptionRequestError ? caught.message : "We couldn't generate lecture notes. Your transcript and existing notes are unchanged.");
@@ -79,7 +82,7 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
     } catch (caught) { setStatus("idle"); setError(caught instanceof Error ? caught.message : "We couldn't save these notes."); }
   }
 
-  return <section className="lecture-notes-card" aria-labelledby="ai-notes-heading">
+  return <section id="lecture-ai-notes" className="lecture-notes-card" aria-labelledby="ai-notes-heading">
     <div className="notes-card-heading"><div><span className="step-label">AI study notes</span><h2 id="ai-notes-heading">Turn this lecture into a learning guide</h2><p>Grounded in the edited transcript. Long lectures are processed section by section with no 2,000-word cap.</p></div>{notes && <span className="notes-source">{sourceLabel}</span>}</div>
     <div className="notes-controls">
       <label><span>Notes depth</span><select value={settings.depth} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, depth: event.target.value as LectureNotesDepth }))}><option value="concise">Concise</option><option value="standard">Standard</option><option value="detailed">Detailed</option></select></label>
@@ -115,7 +118,7 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
       <ListEditor label="Unclear in the Transcript" value={notes.unclearPoints} onChange={(unclearPoints) => replace({ unclearPoints })} />
       <section className="notes-section understanding-section"><div className="notes-section-heading"><h3>Check Your Understanding</h3><small>No scoring</small></div>{notes.checkUnderstanding.map((question, index) => <article key={`${question.question}-${index}`}><div><b>{index + 1}. </b><textarea value={question.question} onChange={(event) => replace({ checkUnderstanding: notes.checkUnderstanding.map((item, itemIndex) => itemIndex === index ? { ...item, question: event.target.value } : item) })} /></div><button type="button" onClick={() => setRevealed((current) => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; })}>{revealed.has(index) ? "Hide answer" : "Reveal answer"}</button>{revealed.has(index) && <textarea className="revealed-answer" value={question.answer} onChange={(event) => replace({ checkUnderstanding: notes.checkUnderstanding.map((item, itemIndex) => itemIndex === index ? { ...item, answer: event.target.value } : item) })} />}</article>)}</section>
       <div className="notes-add-sections" aria-label="Add notes sections"><span>Add section</span>{!notes.definitions.length && <button type="button" onClick={() => replace({ definitions: [{ term: "New term", definition: "", simpleWords: null, sourceType: "lecture" }] })}>Definition</button>}{!notes.detailedNotes.length && <button type="button" onClick={() => replace({ detailedNotes: ["New detailed point"] })}>Detailed notes</button>}{!notes.lecturerExamples.length && <button type="button" onClick={() => replace({ lecturerExamples: [{ title: "Lecturer example", explanation: "", sourceType: "lecture" }] })}>Lecturer example</button>}{!notes.buddyExamples.length && <button type="button" onClick={() => replace({ buddyExamples: [{ title: "Buddy AI example", explanation: "", sourceType: "ai_example" }] })}>Buddy AI example</button>}{!notes.importantFacts.length && <button type="button" onClick={() => replace({ importantFacts: ["New fact"] })}>Important facts</button>}{!notes.emphasizedPoints.length && <button type="button" onClick={() => replace({ emphasizedPoints: ["Only add an explicit lecturer emphasis."] })}>Lecturer emphasis</button>}{!notes.keyTakeaways.length && <button type="button" onClick={() => replace({ keyTakeaways: ["New takeaway"] })}>Takeaways</button>}{!notes.unclearPoints.length && <button type="button" onClick={() => replace({ unclearPoints: ["Unclear transcript point"] })}>Unclear points</button>}</div>
-      <div className="notes-save-row"><button className="primary-button" type="button" disabled={status === "saving"} onClick={() => void save()}>{status === "saving" ? "Saving…" : status === "saved" ? "✓ Notes saved" : user ? "Save study notes" : "Sign in to save notes"}</button>{user && !lectureId && <small>Save the transcript first to attach these notes to your dashboard lecture.</small>}{!user && <small>Guest notes stay only in this tab.</small>}</div>
+      <div className="notes-save-row"><button className="primary-button" type="button" disabled={status === "saving"} onClick={() => void save()}>{status === "saving" ? "Saving…" : status === "saved" ? "✓ Notes saved" : user ? "Save study notes" : "Sign in to save notes"}</button><a className="secondary-button link-button" href="#lecture-study-tools">Generate Flashcards ↓</a>{user && !lectureId && <small>Save the transcript first to attach these notes to your dashboard lecture.</small>}{!user && <small>Guest notes stay only in this tab.</small>}</div>
     </div>}
   </section>;
 }

@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { DashboardData, DashboardLecture, DashboardQuizAttempt, DashboardStudySet } from "../services/dashboardTypes";
-import { loadDashboardRequest, PersistenceRequestError } from "../services/studyPersistenceClient";
+import type { OnboardingSummary, StudyLevel } from "../services/onboardingPersistence";
+import { loadDashboardRequest, loadOnboardingRequest, PersistenceRequestError, saveOnboardingPreferencesRequest } from "../services/studyPersistenceClient";
 import { filterAndSortStudySets, type StudySetSort, type StudySetSourceFilter } from "../utils/studySetManagement";
 import { AppHeader } from "./AppHeader";
+import { FirstTimeDashboard } from "./FirstTimeDashboard";
 import { StudySetActions } from "./StudySetActions";
 
 type Props = { user: ChatGPTUser; signInPath: string; signOutPath: string };
@@ -69,14 +71,28 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   const [sourceFilter, setSourceFilter] = useState<StudySetSourceFilter>("all");
   const [sort, setSort] = useState<StudySetSort>("updated");
   const [notice, setNotice] = useState("");
+  const [onboarding, setOnboarding] = useState<OnboardingSummary | null>(null);
 
   const load = useCallback(() => {
     setError("");
     setData(null);
-    void loadDashboardRequest().then(setData).catch((caught) => {
-      if (caught instanceof PersistenceRequestError && caught.status === 401) { window.location.assign(signInPath); return; }
-      setError(caught instanceof Error ? caught.message : "We couldn't load your dashboard.");
-    });
+    setOnboarding(null);
+    void (async () => {
+      try {
+        try {
+          const { onboarding: summary } = await loadOnboardingRequest();
+          setOnboarding(summary);
+          if (summary.isFirstTime) return;
+        } catch (caught) {
+          if (caught instanceof PersistenceRequestError && caught.status === 401) throw caught;
+          // Onboarding detection must never prevent access to the established dashboard.
+        }
+        setData(await loadDashboardRequest());
+      } catch (caught) {
+        if (caught instanceof PersistenceRequestError && caught.status === 401) { window.location.assign(signInPath); return; }
+        setError(caught instanceof Error ? caught.message : "We couldn't load your dashboard.");
+      }
+    })();
   }, [signInPath]);
 
   useEffect(() => {
@@ -122,11 +138,22 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     setQuery(""); setSourceFilter("all"); setSort("updated");
   }
 
+  async function savePreferences(value: { studyLevel: StudyLevel | null; subject: string | null }) {
+    const result = await saveOnboardingPreferencesRequest({ ...value, dismissed: false });
+    setOnboarding(result.onboarding);
+  }
+
+  async function dismissOnboarding() {
+    const result = await saveOnboardingPreferencesRequest({ studyLevel: onboarding?.studyLevel || null, subject: onboarding?.subject || null, dismissed: true });
+    setOnboarding(result.onboarding);
+    setData(await loadDashboardRequest());
+  }
+
   return (
     <main className="app-shell dashboard-shell">
       <AppHeader user={user} signInPath={signInPath} signOutPath={signOutPath} active="dashboard" />
       <section className="dashboard-page">
-        <header className="dashboard-welcome">
+        {onboarding?.isFirstTime ? <FirstTimeDashboard user={user} onboarding={onboarding} hasSession={hasSession} onDismiss={dismissOnboarding} onSavePreferences={savePreferences} /> : <header className="dashboard-welcome">
           <div><span className="step-label">Your study space</span><h1>Welcome back, {firstName(user)}.</h1><p>Pick up where you left off or turn something new into a study set.</p></div>
           <div className="welcome-actions">
             {hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}
@@ -135,13 +162,13 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
             <Link className="secondary-button link-button" href="/study-plan">Study Plan</Link>
             <Link className="secondary-button link-button" href="/adaptive">Adaptive Practice</Link>
           </div>
-        </header>
+        </header>}
         {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
-        {!data && !error && <div className="dashboard-loading" role="status" aria-label="Loading dashboard"><i /><i /><i /></div>}
+        {!onboarding && !data && !error && <div className="dashboard-loading" role="status" aria-label="Loading dashboard"><i /><i /><i /></div>}
         {error && <div className="dashboard-error" role="alert"><b>Dashboard couldn’t load</b><p>{error}</p><button className="secondary-button" onClick={load}>Try again</button></div>}
 
-        {data && (
+        {data && !onboarding?.isFirstTime && (
           <>
             <section className="daily-review-card dashboard-plan-card" aria-labelledby="dashboard-plan-heading">
               <div className="daily-review-icon" aria-hidden="true">✦</div>

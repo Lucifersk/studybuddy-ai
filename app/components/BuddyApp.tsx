@@ -12,6 +12,8 @@ import { chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
 import { createDefaultGenerationSettings, distributeGenerationCount, generationSettingsError, parseStoredGenerationSettings, requestSettingsForMode } from "../utils/generationSettings";
 import { PdfChunkProcessingError, processPdfChunksSequentially } from "../utils/processPdfChunks";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
+import { SAMPLE_NOTES, SAMPLE_TITLE } from "../utils/onboardingContent";
+import { trackProductEvent } from "../utils/productAnalytics";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
 import { InputScreen } from "./InputScreen";
@@ -121,14 +123,30 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   const savedStudySetIdRef = useRef<string | null>(null);
   const savePromise = useRef<Promise<string> | null>(null);
   const quizSubmissionStarted = useRef(false);
+  const sampleActive = useRef(false);
+  const flashcardSessionCompleted = useRef(false);
 
   useEffect(() => {
+    trackProductEvent("onboarding_started");
     const url = new URL(window.location.href);
     if (url.searchParams.get("new") === "1") {
       window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);
       url.searchParams.delete("new");
       window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
       return;
+    }
+    if (url.searchParams.get("sample") === "1") {
+      url.searchParams.delete("sample");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      const sampleTimer = window.setTimeout(() => {
+        sampleActive.current = true;
+        setNotes(SAMPLE_NOTES);
+        setStudySetTitle(SAMPLE_TITLE);
+        setSourceType("manual");
+        trackProductEvent("source_selected", { sourceType: "sample" });
+        trackProductEvent("first_source_added", { sourceType: "sample" });
+      }, 0);
+      return () => window.clearTimeout(sampleTimer);
     }
     const raw = window.sessionStorage.getItem(AUTH_STUDY_SESSION_KEY);
     window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);
@@ -153,9 +171,23 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       setStudySetTitle(defaultStudySetTitle(saved.sourceType, saved.pdfData, saved.notes));
       saveKey.current = freshKey();
       attemptKey.current = freshKey();
+      if (user) {
+        const restoredSource = saved.sourceType === "pdf" ? (saved.pdfData?.extractionMethod === "ocr" ? "ocr" : "pdf") : "manual";
+        trackProductEvent("signup_completed_after_value", { sourceType: restoredSource, studyMode: saved.mode });
+        trackProductEvent("first_source_added", { sourceType: restoredSource });
+        trackProductEvent("first_generation_completed", { sourceType: restoredSource, studyMode: saved.mode });
+        trackProductEvent("first_study_session_started", { sourceType: restoredSource, studyMode: saved.mode });
+        trackProductEvent("first_value_reached", { sourceType: restoredSource, studyMode: saved.mode });
+      }
     }, 0);
     return () => window.clearTimeout(restoreTimer);
-  }, []);
+  }, [user]);
+
+  useEffect(() => {
+    if (sourceType === "manual" && countWords(notes) >= 5) {
+      trackProductEvent("first_source_added", { sourceType: sampleActive.current ? "sample" : "manual" });
+    }
+  }, [notes, sourceType]);
 
   useEffect(() => {
     let active = true;
@@ -234,6 +266,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     saveKey.current = freshKey();
     attemptKey.current = freshKey();
     quizSubmissionStarted.current = false;
+    flashcardSessionCompleted.current = false;
     setAttemptPersistence({ state: "idle", message: "" });
     if (nextMode === "flashcards") {
       setFlashcards(items as Flashcard[]);
@@ -243,6 +276,10 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       setScreen("quiz");
     }
     setProcessingProgress(null);
+    const eventSource = sampleActive.current ? "sample" : usageSource();
+    trackProductEvent("first_generation_completed", { sourceType: eventSource, studyMode: nextMode });
+    trackProductEvent("first_study_session_started", { sourceType: eventSource, studyMode: nextMode });
+    trackProductEvent("first_value_reached", { sourceType: eventSource, studyMode: nextMode });
   }
 
   async function generateLargePdf(nextMode: StudyMode, generationRequestId: string) {
@@ -326,6 +363,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     setScreen("loading");
     generationBusy.current = true;
     const generationRequestId = requestIdForGeneration(nextMode);
+    trackProductEvent("first_generation_started", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: nextMode });
     try {
       const needsChunking = sourceType === "pdf" && Boolean(pdfData) && (pdfData!.totalWordCount > MANUAL_WORD_LIMIT || countWords(notes) > MANUAL_WORD_LIMIT);
       if (needsChunking) {
@@ -350,7 +388,8 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
         generationCache.current = null;
       }
       setProcessingProgress(null);
-      setError(caught instanceof Error ? caught.message : "Something went wrong generating your study material. Try again or shorten your notes.");
+      const fallback = caught instanceof Error ? caught.message : "Something went wrong generating your study material. Try again or shorten your notes.";
+      setError(caught instanceof GenerationRequestError && caught.code === "usage_limit_reached" ? `You've reached today's AI limit. Your notes are still here. ${fallback}` : fallback);
       setScreen("input");
     } finally {
       generationBusy.current = false;
@@ -358,6 +397,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   }
 
   function handlePdfExtracted(pdf: ExtractedPdf, preserveSelection = false) {
+    sampleActive.current = false;
     setSourceType("pdf");
     setPdfData(pdf);
     if (!preserveSelection) {
@@ -369,6 +409,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     }
     generationCache.current = null;
     generationIntent.current = null;
+    trackProductEvent("first_source_added", { sourceType: pdf.extractionMethod === "ocr" ? "ocr" : "pdf" });
   }
 
   function clearPdfState() {
@@ -383,6 +424,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
   }
 
   function resetSession() {
+    sampleActive.current = false;
     setInputKey((value) => value + 1);
     setScreen("input");
     setNotes("");
@@ -490,6 +532,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
     quizSubmissionStarted.current = true;
     setAnswers(nextAnswers);
     setScreen("results");
+    trackProductEvent("first_study_session_completed", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: "quiz" });
     if (!user) return;
 
     if (!attemptKey.current) attemptKey.current = freshKey();
@@ -520,6 +563,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
       onTitleChange={(title) => { setStudySetTitle(title); if (saveState === "error") { setSaveState("idle"); setSaveMessage(""); } }}
       onSave={() => { void ensureStudySetSaved(contentType).catch(() => undefined); }}
       onAuthNavigate={preserveStudySession}
+      onPromptShown={() => trackProductEvent("signup_prompt_shown", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: contentType })}
       state={saveState}
       message={saveMessage}
     />
@@ -540,7 +584,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
         <InputScreen
           key={inputKey}
           notes={notes}
-          setNotes={setNotes}
+          setNotes={(value) => { if (value !== SAMPLE_NOTES) sampleActive.current = false; setNotes(value); }}
           sourceType={sourceType}
           pdfData={pdfData}
           pdfStudyMode={pdfStudyMode}
@@ -557,12 +601,15 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
           onError={setError}
           usageSummary={usageSummary}
           usageLoading={usageLoading}
+          onUseSample={() => { sampleActive.current = true; setNotes(SAMPLE_NOTES); setStudySetTitle(SAMPLE_TITLE); setSourceType("manual"); setError(""); trackProductEvent("first_source_added", { sourceType: "sample" }); }}
+          onSourceSelected={(selected) => trackProductEvent("source_selected", { sourceType: selected })}
         />
       )}
       {screen === "loading" && <LoadingScreen mode={mode} progress={processingProgress} />}
-      {screen === "flashcards" && <FlashcardScreen cards={flashcards} onStartOver={resetSession} savePanel={currentSavePanel("flashcards")} />}
+      {screen === "flashcards" && <><FlashcardScreen cards={flashcards} onStartOver={resetSession} savePanel={currentSavePanel("flashcards")} onComplete={() => { if (flashcardSessionCompleted.current) return; flashcardSessionCompleted.current = true; trackProductEvent("first_study_session_completed", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: "flashcards" }); }} /><div className="first-result-next"><span aria-hidden="true">✓</span><div><b>Your flashcards are ready</b><p>Start with card 1, then build a quiz when you feel ready.</p></div><button className="secondary-button" type="button" onClick={() => void generate("quiz")}>Generate Quiz</button></div></>}
       {screen === "quiz" && <QuizScreen key={attempt} questions={quiz} onComplete={handleQuizComplete} onStartOver={resetSession} savePanel={currentSavePanel("quiz")} />}
       {screen === "results" && <ResultsScreen questions={quiz} answers={answers} onRetry={() => { setAttempt((value) => value + 1); attemptKey.current = freshKey(); quizSubmissionStarted.current = false; setAttemptPersistence({ state: "idle", message: "" }); setScreen("quiz"); }} onNewNotes={resetSession} persistenceMessage={attemptPersistence.message} persistenceWarning={attemptPersistence.state === "error"} />}
+      {screen === "results" && <div className="learning-insights-intro"><span aria-hidden="true">✦</span><div><b>Learning Insights starts here</b><p>Saved quiz results help Buddy identify stronger and weaker topics over time.</p></div>{user && <a className="secondary-button link-button" href="/progress">View Insights</a>}</div>}
       {(screen === "quiz" || screen === "results") && quiz.length > 0 && <div className="adaptive-inline-cta"><span aria-hidden="true">✦</span><div><b>Want questions that adjust as you answer?</b><p>Adaptive Practice changes difficulty after clear answer streaks.</p></div><button type="button" className="secondary-button" onClick={startAdaptivePractice}>Start Adaptive Practice</button></div>}
 
       {screen !== "input" && screen !== "loading" && (

@@ -1,0 +1,3 @@
+export const SAMPLE_NOTES = `Photosynthesis is the process plants use to convert light energy into chemical energy. It takes place mainly in chloroplasts. During the light-dependent reactions, chlorophyll absorbs sunlight, water is split, oxygen is released, and energy-rich molecules are produced. The Calvin cycle then uses carbon dioxide and that stored energy to build glucose. The rate of photosynthesis can be affected by light intensity, carbon dioxide concentration, temperature, and water availability. Photosynthesis supports most food chains because it stores solar energy in organic molecules. It also helps maintain atmospheric oxygen and removes carbon dioxide from the air.`;
+
+export const SAMPLE_TITLE = "Photosynthesis Essentials";

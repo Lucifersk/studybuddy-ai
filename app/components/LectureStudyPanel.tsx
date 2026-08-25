@@ -13,6 +13,7 @@ import { FlashcardScreen } from "./FlashcardScreen";
 import { GenerationControls } from "./GenerationControls";
 import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Screen = "actions" | "loading" | "flashcards" | "quiz" | "results";
 export type LectureStudyDraft = {
@@ -101,6 +102,7 @@ export function LectureStudyPanel({ user, transcript, lectureId, chapterId, chap
       if (!window.confirm(warning)) return;
     }
     generating.current = true; setError(""); setMessage(""); setStatus("idle");
+    trackProductEvent("first_generation_started", { sourceType: "lecture", studyMode: mode });
     const requested = mode === "flashcards" ? settings.flashcardCount : settings.quizQuestionCount;
     const estimatedChunks = Math.max(1, Math.ceil((lectureId ? Math.max(estimatedWords, 1800) : estimatedWords) / 1800));
     setProgress({ current: 1, total: Math.min(estimatedChunks, requested), combining: false, mode }); setScreen("loading");
@@ -108,6 +110,8 @@ export function LectureStudyPanel({ user, transcript, lectureId, chapterId, chap
       const result = await generateLectureStudyRequest({ ...(lectureId ? { lectureId, ...(chapterId ? { chapterId } : { transcript }) } : { transcript }), mode, focus, generationSettings: settings, generationRequestId: crypto.randomUUID() });
       setProgress({ current: result.chunkCount, total: result.chunkCount, combining: true, mode });
       setSource(result.source); setDirtyMode(mode); setStatus("idle");
+      trackProductEvent("first_generation_completed", { sourceType: "lecture", studyMode: mode });
+      trackProductEvent("first_value_reached", { sourceType: "lecture", studyMode: mode });
       if (mode === "flashcards") { setFlashcards(result.items as Flashcard[]); setScreen("flashcards"); }
       else { setQuiz(result.items as QuizQuestion[]); setAnswers([]); submitted.current = false; setQuizRun((value) => value + 1); setScreen("quiz"); }
     } catch (caught) {
@@ -138,6 +142,7 @@ export function LectureStudyPanel({ user, transcript, lectureId, chapterId, chap
   function completeQuiz(nextAnswers: number[]) {
     if (submitted.current) return;
     submitted.current = true; setAnswers(nextAnswers); setScreen("results"); setMessage(user ? "Saving your quiz attempt…" : "Sign in to save quiz attempts.");
+    trackProductEvent("first_study_session_completed", { sourceType: "lecture", studyMode: "quiz" });
     if (!user) return;
     const idPromise = dirtyMode === "quiz" ? persist("quiz") : studySetId ? Promise.resolve(studySetId) : Promise.reject(new Error("Save the lecture quiz first."));
     void idPromise.then((id) => saveQuizAttemptRequest({ studySetId: id, clientAttemptKey: crypto.randomUUID(), answers: nextAnswers }))
@@ -154,7 +159,7 @@ export function LectureStudyPanel({ user, transcript, lectureId, chapterId, chap
   if (screen === "quiz" && quiz.length) return <div className="lecture-study-experience"><QuizScreen key={quizRun} questions={quiz} onComplete={completeQuiz} onStartOver={back} startOverLabel="Back to lecture study" savePanel={savePanel("quiz")} /></div>;
   if (screen === "results" && quiz.length) return <div className="lecture-study-experience"><ResultsScreen questions={quiz} answers={answers} onRetry={retryQuiz} onNewNotes={back} onBackToSet={back} persistenceMessage={message} persistenceWarning={/couldn't|first/i.test(message)} /></div>;
 
-  return <section className="lecture-study-card" aria-labelledby={`lecture-study-heading-${preferredMode || "all"}`}>
+  return <section id="lecture-study-tools" className="lecture-study-card" aria-labelledby={`lecture-study-heading-${preferredMode || "all"}`}>
     <div className="lecture-study-heading"><div><span className="step-label">{chapterId ? "Chapter study" : "Lecture study"}</span><h2 id={`lecture-study-heading-${preferredMode || "all"}`}>{chapterId ? `Study ${chapterTitle || "this chapter"}` : "Practice directly from this transcript"}</h2><p>{chapterId ? "Questions are grounded only in this chapter’s transcript range." : "Uses the edited transcript as factual source. AI Notes can organize coverage but never replace transcript grounding."}</p></div><span className="study-source-badge">{source === "ai" ? "✦ AI generation" : "✦ Grounded smart mode"}</span></div>
     <GenerationControls settings={settings} isLargePdf largeContentKind="lecture" onChange={(value) => { setSettings(value); setStatus("idle"); }} />
     <label className="lecture-focus-control"><span>Focus</span><select value={focus} onChange={(event) => setFocus(event.target.value as LectureStudyFocus)}>{LECTURE_STUDY_FOCUSES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select><small>Balanced covers the whole lecture; focused modes change priority without adding outside knowledge.</small></label>

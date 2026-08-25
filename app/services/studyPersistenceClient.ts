@@ -1,6 +1,7 @@
 import type { SaveStudySetInput } from "./studyPersistence";
 import type { DashboardData, ReviewSession, SavedQuizAttempt, SavedStudySet } from "./dashboardTypes";
 import type { ReviewRating } from "../types";
+import type { OnboardingSummary, StudyLevel } from "./onboardingPersistence";
 
 export class PersistenceRequestError extends Error {
   readonly status: number;
@@ -48,6 +49,18 @@ export async function updateStudyPlanTaskRequest(id: string, status: "completed"
 export async function loadDashboardRequest() {
   const timezoneOffset = new Date().getTimezoneOffset();
   return responseJson<DashboardData>(await fetch(`/api/dashboard?timezoneOffset=${timezoneOffset}`, { cache: "no-store" }));
+}
+
+export async function loadOnboardingRequest() {
+  return responseJson<{ onboarding: OnboardingSummary }>(await fetch("/api/onboarding", { cache: "no-store" }));
+}
+
+export async function saveOnboardingPreferencesRequest(payload: { studyLevel: StudyLevel | null; subject: string | null; dismissed: boolean }) {
+  return responseJson<{ onboarding: OnboardingSummary }>(await fetch("/api/onboarding", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
 }
 
 export async function loadReviewSessionRequest(studySetId: string | null) {

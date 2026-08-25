@@ -707,3 +707,37 @@ export const subscriptions = sqliteTable("subscriptions", {
   uniqueIndex("subscriptions_provider_subscription_unique").on(table.provider, table.providerSubscriptionId),
   index("subscriptions_plan_status_idx").on(table.plan, table.status),
 ]);
+
+export const onboardingProfiles = sqliteTable("onboarding_profiles", {
+  userId: text("user_id").primaryKey(),
+  studyLevel: text("study_level", { enum: ["school", "university", "competitive-exam", "certification", "other"] }),
+  subject: text("subject"),
+  dismissed: integer("dismissed", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const productEvents = sqliteTable("product_events", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  eventName: text("event_name", { enum: [
+    "onboarding_started",
+    "source_selected",
+    "first_source_added",
+    "first_generation_started",
+    "first_generation_completed",
+    "first_study_session_started",
+    "first_study_session_completed",
+    "first_value_reached",
+    "signup_prompt_shown",
+    "signup_completed_after_value",
+  ] }).notNull(),
+  sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture", "sample"] }),
+  studyMode: text("study_mode", { enum: ["flashcards", "quiz", "lecture-notes", "transcription"] }),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("product_events_actor_name_unique").on(table.actorKey, table.eventName),
+  index("product_events_user_created_idx").on(table.userId, table.createdAt),
+]);

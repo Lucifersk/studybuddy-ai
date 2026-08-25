@@ -27,7 +27,8 @@ export function ResultsScreen({ questions, answers, onRetry, onNewNotes, onBackT
       </div>
 
       <div className="result-actions">
-        <button className="primary-button" onClick={onRetry}>↻ Retry quiz</button>
+        <button className="primary-button" onClick={() => document.querySelector(".answer-review")?.scrollIntoView({ behavior: "smooth" })}>Review answers ↓</button>
+        <button className="secondary-button" onClick={onRetry}>↻ Retry quiz</button>
         {onBackToSet && <button className="secondary-button" onClick={onBackToSet}>← Back to set</button>}
         <button className="secondary-button" onClick={onNewNotes}>＋ Try new notes</button>
       </div>

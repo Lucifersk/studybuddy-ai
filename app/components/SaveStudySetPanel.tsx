@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
 type Props = {
@@ -11,14 +13,20 @@ type Props = {
   onAuthNavigate: () => void;
   state: SaveState;
   message: string;
+  onPromptShown?: () => void;
 };
 
-export function SaveStudySetPanel({ isAuthenticated, signInPath, title, onTitleChange, onSave, onAuthNavigate, state, message }: Props) {
+export function SaveStudySetPanel({ isAuthenticated, signInPath, title, onTitleChange, onSave, onAuthNavigate, state, message, onPromptShown }: Props) {
+  const [guestDismissed, setGuestDismissed] = useState(false);
+  const promptTracked = useRef(false);
+  useEffect(() => { if (!isAuthenticated && !promptTracked.current) { promptTracked.current = true; onPromptShown?.(); } }, [isAuthenticated, onPromptShown]);
   if (!isAuthenticated) {
+    if (guestDismissed) return <p className="guest-continue-note">You’re continuing as a guest. This result stays in this tab.</p>;
     return (
       <div className="save-panel guest-save-panel">
-        <span>Keep this study set after this session.</span>
-        <a href={signInPath} onClick={onAuthNavigate}>Sign in to save</a>
+        <span><b>Save your progress</b><small>Create a free account to keep this set and continue later.</small></span>
+        <a href={signInPath} onClick={onAuthNavigate}>Sign up to save</a>
+        <button type="button" onClick={() => setGuestDismissed(true)}>Continue as guest</button>
       </div>
     );
   }

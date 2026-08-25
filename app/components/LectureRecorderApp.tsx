@@ -30,6 +30,7 @@ import { AppHeader } from "./AppHeader";
 import { LectureNotesPanel } from "./LectureNotesPanel";
 import { LectureStudyPanel, type LectureStudyDraft } from "./LectureStudyPanel";
 import { LectureChaptersPanel } from "./LectureChaptersPanel";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string };
 type StopReason = "rotate" | "finish" | "cancel";
@@ -178,6 +179,8 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
       setUsage(lifecycle.usage);
       const combined = completedTextsRef.current.join("\n\n").trim();
       setRawTranscript(combined); setTranscript(combined); setTranscriptSegments(completedTextsRef.current.map((text, index) => ({ text, durationSeconds: Math.max(1, durations[index] || 1) }))); setState("complete");
+      trackProductEvent("first_generation_completed", { sourceType: "lecture", studyMode: "transcription" });
+      trackProductEvent("first_value_reached", { sourceType: "lecture", studyMode: "transcription" });
       segmentsRef.current = []; durationsRef.current = []; chunksRef.current = []; retryIndexRef.current = 0; setHasRetainedAudio(false);
       setNotice("Transcript ready. You can edit it before saving.");
     } catch (caught) {
@@ -221,6 +224,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
 
   async function startRecording() {
     if (!supported || usage?.limitReached) return;
+    trackProductEvent("source_selected", { sourceType: "lecture" });
     setState("requesting"); setError(""); setNotice(""); setElapsed(0); elapsedRef.current = 0; setTranscript(""); setRawTranscript(""); setTranscriptSegments([]);
     segmentsRef.current = []; durationsRef.current = []; completedTextsRef.current = []; retryIndexRef.current = 0; setHasRetainedAudio(false);
     requestIdRef.current = crypto.randomUUID(); saveKeyRef.current = crypto.randomUUID();
@@ -232,6 +236,8 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
       stopReasonRef.current = "finish";
       beginRecorder(stream, mime);
       setState("recording");
+      trackProductEvent("first_source_added", { sourceType: "lecture" });
+      trackProductEvent("first_study_session_started", { sourceType: "lecture", studyMode: "transcription" });
     } catch (caught) {
       stopTracks();
       const denied = caught instanceof DOMException && (caught.name === "NotAllowedError" || caught.name === "SecurityError");
@@ -343,11 +349,12 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
             </div>
           )}
           {state === "transcribing" && <div className="transcription-progress" aria-label="Transcription progress"><span style={{ width: `${progress.total ? progress.current / progress.total * 100 : 0}%` }} /></div>}
-          {error && <div className="lecture-error" role="alert"><b>Something went wrong</b><p>{error}</p></div>}
+          {error && <div className="lecture-error" role="alert"><b>Something went wrong</b><p>{error}</p>{/microphone permission|access a microphone/i.test(error) && <p className="lecture-alternatives">No microphone? <Link href="/?start=pdf">Upload a PDF</Link> or <Link href="/?start=notes">paste notes</Link> instead.</p>}</div>}
           {notice && <div className="lecture-notice" role="status">✓ {notice}</div>}
         </section>
 
         {state === "complete" && (<>
+          <section className="recommended-next-card" aria-labelledby="recommended-next-heading"><span aria-hidden="true">✦</span><div><small>Recommended next step</small><h2 id="recommended-next-heading">Turn the transcript into AI study notes</h2><p>Review the transcript first, then create a structured learning guide.</p></div><a className="primary-button link-button" href="#lecture-ai-notes">Create AI Notes ↓</a></section>
           <section className="transcript-card" aria-labelledby="transcript-heading">
             <div className="transcript-heading"><div><span className="step-label">Transcript</span><h2 id="transcript-heading">Edit your lecture transcript</h2></div><span>{wordCount.toLocaleString()} words · {formatRecordingTime(elapsed)}</span></div>
             <p className="transcript-note">There is no 2,000-word limit here. Fix names or punctuation, then save when you’re ready.</p>

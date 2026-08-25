@@ -10,6 +10,7 @@ import { MAX_OCR_PAGES, OcrCancelledError, countPagesNeedingOcr, ocrPdfPages } f
 import { assessPdfText } from "../utils/pdfTextQuality";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
 import { GenerationControls } from "./GenerationControls";
+import type { OnboardingSourceType } from "../services/onboardingPersistence";
 
 type Props = {
   notes: string;
@@ -30,6 +31,8 @@ type Props = {
   onError: (message: string) => void;
   usageSummary: UsageSummary | null;
   usageLoading: boolean;
+  onUseSample: () => void;
+  onSourceSelected: (source: OnboardingSourceType) => void;
 };
 
 export function InputScreen({
@@ -51,8 +54,11 @@ export function InputScreen({
   onError,
   usageSummary,
   usageLoading,
+  onUseSample,
+  onSourceSelected,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
+  const notesInput = useRef<HTMLTextAreaElement>(null);
   const [pdfState, setPdfState] = useState<"idle" | "reading" | "ocr">("idle");
   const [pendingOcr, setPendingOcr] = useState<{ file: File; candidate: ExtractedPdf; scannedOnly: boolean } | null>(null);
   const [ocrProgress, setOcrProgress] = useState<OcrProgress | null>(null);
@@ -73,6 +79,21 @@ export function InputScreen({
   useEffect(() => () => {
     ocrController.current?.abort();
   }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const start = url.searchParams.get("start");
+    if (start !== "pdf" && start !== "notes") return;
+    const timer = window.setTimeout(() => {
+      if (start === "pdf") fileInput.current?.focus();
+      else notesInput.current?.focus();
+      document.getElementById("workspace-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      onSourceSelected(start === "pdf" ? "pdf" : "manual");
+    }, 100);
+    url.searchParams.delete("start");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    return () => window.clearTimeout(timer);
+  }, [onSourceSelected]);
 
   async function readPdf(file?: File) {
     if (!file) return;
@@ -145,6 +166,15 @@ export function InputScreen({
 
   return (
     <>
+      {!materialReady && <section className="quick-start" aria-labelledby="quick-start-heading">
+        <div><span className="step-label">Start here</span><h1 id="quick-start-heading">What do you want to study today?</h1><p>Choose one source. Buddy will guide you to your first useful result.</p></div>
+        <div className="quick-start-actions">
+          <button type="button" onClick={() => { onSourceSelected("pdf"); fileInput.current?.click(); }}><span className="quick-icon pdf">PDF</span><b>Upload PDF</b><small>Digital or scanned</small></button>
+          <button type="button" onClick={() => { onSourceSelected("manual"); notesInput.current?.focus(); document.getElementById("workspace-heading")?.scrollIntoView({ behavior: "smooth" }); }}><span className="quick-icon notes">Aa</span><b>Paste Notes</b><small>Up to 2,000 words</small></button>
+          <Link href="/lecture/new" onClick={() => onSourceSelected("lecture")}><span className="quick-icon lecture">●</span><b>Record Lecture</b><small>Transcribe and study</small></Link>
+          <button type="button" onClick={() => { onSourceSelected("sample"); onUseSample(); }}><span className="quick-icon sample">✦</span><b>Try Sample</b><small>No upload needed</small></button>
+        </div>
+      </section>}
       <section className="hero" id="top">
         <div className="eyebrow"><span>✦</span> AI-powered study tools</div>
         <h1>Turn your notes into<br /><strong>study superpowers.</strong></h1>
@@ -160,6 +190,7 @@ export function InputScreen({
         <label className="notes-label" htmlFor="notes">Your notes</label>
         <div className="textarea-wrap">
           <textarea
+            ref={notesInput}
             id="notes"
             value={notes}
             onChange={(event) => { setNotes(event.target.value); clearError(); }}
@@ -187,7 +218,7 @@ export function InputScreen({
           className="upload-box"
           type="button"
           disabled={pdfState !== "idle"}
-          onClick={() => fileInput.current?.click()}
+          onClick={() => { onSourceSelected("pdf"); fileInput.current?.click(); }}
           onDragOver={(event) => event.preventDefault()}
           onDrop={(event) => { event.preventDefault(); void readPdf(event.dataTransfer.files?.[0]); }}
         >
@@ -198,6 +229,7 @@ export function InputScreen({
           </span>
           <span className="browse-label">{pdfState === "idle" ? "Browse files" : "Please wait"}</span>
         </button>
+        <p className="upload-privacy">Your document is used only to create your study material. OCR runs locally in this browser; AI generation uses the configured provider.</p>
 
         <div className="lecture-entry">
           <span className="lecture-entry-icon" aria-hidden="true">●</span>

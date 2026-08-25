@@ -10,7 +10,7 @@ type ScheduledReview = {
   onComplete: (stats: ReviewCompletionStats) => void;
 };
 
-type Props = { cards: Flashcard[]; onStartOver: () => void; savePanel?: ReactNode; startOverLabel?: string; scheduledReview?: ScheduledReview; };
+type Props = { cards: Flashcard[]; onStartOver: () => void; savePanel?: ReactNode; startOverLabel?: string; scheduledReview?: ScheduledReview; onComplete?: () => void; };
 
 const REVIEW_RATINGS: Array<{ rating: ReviewRating; shortcut: string; hint: string }> = [
   { rating: "again", shortcut: "1", hint: "Didn't remember" },
@@ -19,7 +19,7 @@ const REVIEW_RATINGS: Array<{ rating: ReviewRating; shortcut: string; hint: stri
   { rating: "easy", shortcut: "4", hint: "Knew immediately" },
 ];
 
-export function FlashcardScreen({ cards, onStartOver, savePanel, startOverLabel = "Start over", scheduledReview }: Props) {
+export function FlashcardScreen({ cards, onStartOver, savePanel, startOverLabel = "Start over", scheduledReview, onComplete }: Props) {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [known, setKnown] = useState<Set<number>>(new Set());
@@ -43,6 +43,7 @@ export function FlashcardScreen({ cards, onStartOver, savePanel, startOverLabel 
     updateOpposite.delete(index);
     if (result === "known") { setKnown(updateTarget); setUnknown(updateOpposite); }
     else { setUnknown(updateTarget); setKnown(updateOpposite); }
+    if (new Set([...updateTarget, ...updateOpposite]).size === cards.length) onComplete?.();
     if (index < cards.length - 1) window.setTimeout(() => go(index + 1), 180);
   }
 
