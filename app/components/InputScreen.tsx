@@ -6,11 +6,13 @@ import type { UsageSummary } from "../services/usageTypes";
 import type { ExtractedPdf, GenerationSettings, OcrProgress, PageRange, PdfStudyMode, StudyMode, StudySetSource } from "../types";
 import { generationSettingsError } from "../utils/generationSettings";
 import { extractTextFromPdf } from "../utils/pdfExtractor";
-import { MAX_OCR_PAGES, OcrCancelledError, countPagesNeedingOcr, ocrPdfPages } from "../utils/pdfOcr";
+import { OcrCancelledError, countPagesNeedingOcr, ocrPdfPages } from "../utils/pdfOcr";
 import { assessPdfText } from "../utils/pdfTextQuality";
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
 import { GenerationControls } from "./GenerationControls";
 import type { OnboardingSourceType } from "../services/onboardingPersistence";
+import { PLAN_LIMITS } from "../utils/planConfig";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Props = {
   notes: string;
@@ -72,13 +74,20 @@ export function InputScreen({
   ));
   const materialReady = isLargePdf ? Boolean(pdfData && pdfData.totalWordCount >= 5) : wordCount >= 5;
   const settingsInvalid = Boolean(generationSettingsError(generationSettings));
+  const pdfLimits = PLAN_LIMITS[usageSummary?.plan ?? "guest"];
   const invalid = !materialReady || pdfState !== "idle" || Boolean(pendingOcr) || rangeInvalid || settingsInvalid || (sourceType === "manual" && wordCount > MANUAL_WORD_LIMIT) || Boolean(usageSummary?.limitReached);
-  const ocrTargetCount = pendingOcr && !rangeInvalid ? countPagesNeedingOcr(pendingOcr.candidate, pdfStudyMode, pageRange) : 0;
-  const ocrOverLimit = Boolean(pendingOcr && pdfStudyMode !== "first-2000" && ocrTargetCount > MAX_OCR_PAGES);
+  const ocrTargetCount = pendingOcr && !rangeInvalid ? countPagesNeedingOcr(pendingOcr.candidate, pdfStudyMode, pageRange, pdfLimits.maxOcrPagesPerPdf) : 0;
+  const ocrOverLimit = Boolean(pendingOcr && pdfStudyMode !== "first-2000" && ocrTargetCount > pdfLimits.maxOcrPagesPerPdf);
 
   useEffect(() => () => {
     ocrController.current?.abort();
   }, []);
+
+  useEffect(() => {
+    if (!usageSummary) return;
+    if (usageSummary.limitReached) trackProductEvent("limit_reached", { plan: usageSummary.plan, eventContext: "generation_limit" });
+    else if (usageSummary.nearLimit) trackProductEvent("limit_warning_shown", { plan: usageSummary.plan, eventContext: "generation_limit" });
+  }, [usageSummary]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -110,7 +119,7 @@ export function InputScreen({
     setOcrWarning("");
     setPdfState("reading");
     try {
-      const extracted = await extractTextFromPdf(file);
+      const extracted = await extractTextFromPdf(file, { maxBytes: pdfLimits.maxPdfBytes, maxPages: pdfLimits.maxPdfPages });
       setNotes(extracted.combinedText);
       onPdfExtracted(extracted);
       const assessment = assessPdfText(extracted);
@@ -136,7 +145,7 @@ export function InputScreen({
     const controller = new AbortController();
     ocrController.current = controller;
     try {
-      const extracted = await ocrPdfPages(pendingOcr.file, pendingOcr.candidate, pdfStudyMode, pageRange, controller.signal, setOcrProgress);
+      const extracted = await ocrPdfPages(pendingOcr.file, pendingOcr.candidate, pdfStudyMode, pageRange, controller.signal, setOcrProgress, { maxBytes: pdfLimits.maxPdfBytes, maxPages: pdfLimits.maxPdfPages, maxOcrPages: pdfLimits.maxOcrPagesPerPdf });
       setNotes(extracted.combinedText);
       onPdfExtracted(extracted, true);
       setPendingOcr(null);
@@ -225,7 +234,7 @@ export function InputScreen({
           <span className="upload-icon" aria-hidden="true">↑</span>
           <span>
             <b>{pdfState === "reading" ? "Reading your PDF…" : pdfState === "ocr" ? "Scanning your PDF…" : pdfData?.fileName || "Upload a PDF"}</b>
-            <small>{pendingOcr ? "Scanned pages detected — choose what to scan below" : pdfData ? "Text extracted — click to replace" : "PDF only · maximum 15 MB and 100 pages"}</small>
+            <small>{pendingOcr ? "Scanned pages detected — choose what to scan below" : pdfData ? "Text extracted — click to replace" : `PDF only · ${Math.floor(pdfLimits.maxPdfBytes / 1024 / 1024)} MB and ${pdfLimits.maxPdfPages} pages on your plan`}</small>
           </span>
           <span className="browse-label">{pdfState === "idle" ? "Browse files" : "Please wait"}</span>
         </button>
@@ -233,7 +242,7 @@ export function InputScreen({
 
         <div className="lecture-entry">
           <span className="lecture-entry-icon" aria-hidden="true">●</span>
-          <span><b>Record a lecture</b><small>Capture up to 90 minutes and get an editable transcript</small></span>
+          <span><b>Record a lecture</b><small>Capture up to {pdfLimits.maxLectureMinutes} minutes and get an editable transcript</small></span>
           <Link className="secondary-button link-button" href="/lecture/new">Record Lecture</Link>
         </div>
 
@@ -279,8 +288,8 @@ export function InputScreen({
                   )}
                 </fieldset>
 
-                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Buddy AI can scan up to {MAX_OCR_PAGES} pages at a time. Choose a smaller page range.</p>}
-                {pdfStudyMode === "first-2000" && <p className="ocr-mode-note">OCR will read pages in order and stop when it reaches 2,000 words or the {MAX_OCR_PAGES}-page scan limit.</p>}
+                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Your {usageSummary?.planLabel || "Guest"} plan can scan up to {pdfLimits.maxOcrPagesPerPdf} pages at a time. Choose a smaller range or <Link href="/plans">compare plans</Link>.</p>}
+                {pdfStudyMode === "first-2000" && <p className="ocr-mode-note">OCR will read pages in order and stop when it reaches 2,000 words or your {pdfLimits.maxOcrPagesPerPdf}-page scan limit.</p>}
                 {ocrMessage && pendingOcr && <p className={/couldn't|limit|cancelled/i.test(ocrMessage) ? "ocr-limit" : "ocr-mode-note"} role="status">{ocrMessage}</p>}
 
                 {pdfState === "ocr" && ocrProgress ? (
@@ -293,7 +302,7 @@ export function InputScreen({
                   <div className="ocr-actions">
                     <button type="button" className="primary-button" disabled={rangeInvalid || ocrOverLimit} onClick={() => void scanPdf()}>{ocrMessage ? "Try Again" : "Scan PDF"}</button>
                     {!pendingOcr.scannedOnly && <button type="button" className="text-button" onClick={useReadableTextOnly}>Use readable text only</button>}
-                    <small>{pdfStudyMode === "first-2000" ? `Up to ${MAX_OCR_PAGES} scanned pages` : `${ocrTargetCount} page${ocrTargetCount === 1 ? "" : "s"} need OCR`}</small>
+                    <small>{pdfStudyMode === "first-2000" ? `Up to ${pdfLimits.maxOcrPagesPerPdf} scanned pages` : `${ocrTargetCount} page${ocrTargetCount === 1 ? "" : "s"} need OCR`}</small>
                   </div>
                 )}
               </div>
@@ -343,9 +352,9 @@ export function InputScreen({
                 <span style={{ width: `${Math.min(100, (usageSummary.used / usageSummary.limit) * 100)}%` }} />
               </div>
               {usageSummary.limitReached ? (
-                <p>Daily AI limit reached. It resets at 00:00 UTC. <Link href="/plans">View plans</Link></p>
+                <p>You’ve used today’s {usageSummary.planLabel} AI allowance. Your notes and saved material are still available. It resets at 00:00 UTC. <Link href="/plans" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usageSummary.plan, eventContext: "generation_limit" })}>{usageSummary.plan === "guest" ? "Create a free account" : "Compare plans"}</Link></p>
               ) : usageSummary.nearLimit ? (
-                <p>You’re close to today’s limit. <Link href="/plans">Compare plans</Link></p>
+                <p>You have {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} left today. <Link href="/plans">View plan limits</Link></p>
               ) : null}
             </>
           ) : (

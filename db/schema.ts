@@ -486,10 +486,24 @@ export const usageDailyCounters = sqliteTable("usage_daily_counters", {
   transcriptionReservedCount: integer("transcription_reserved_count").notNull().default(0),
   lectureChatUsedCount: integer("lecture_chat_used_count").notNull().default(0),
   lectureChatReservedCount: integer("lecture_chat_reserved_count").notNull().default(0),
+  adaptiveSessionUsedCount: integer("adaptive_session_used_count").notNull().default(0),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
   uniqueIndex("usage_daily_actor_date_unique").on(table.actorKey, table.usageDate),
+]);
+
+export const usageMonthlyCounters = sqliteTable("usage_monthly_counters", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  usageMonth: text("usage_month").notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  transcriptionUsedSeconds: integer("transcription_used_seconds").notNull().default(0),
+  transcriptionReservedSeconds: integer("transcription_reserved_seconds").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("usage_monthly_actor_month_unique").on(table.actorKey, table.usageMonth),
 ]);
 
 export const generationRateWindows = sqliteTable("generation_rate_windows", {
@@ -733,9 +747,15 @@ export const productEvents = sqliteTable("product_events", {
     "first_value_reached",
     "signup_prompt_shown",
     "signup_completed_after_value",
+    "limit_warning_shown",
+    "limit_reached",
+    "upgrade_cta_clicked",
+    "plan_comparison_viewed",
   ] }).notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture", "sample"] }),
   studyMode: text("study_mode", { enum: ["flashcards", "quiz", "lecture-notes", "transcription"] }),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }),
+  eventContext: text("event_context", { enum: ["generation_limit", "tutor_limit", "transcription_limit", "adaptive_limit", "plans_page", "dashboard"] }),
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   uniqueIndex("product_events_actor_name_unique").on(table.actorKey, table.eventName),

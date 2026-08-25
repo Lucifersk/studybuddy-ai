@@ -16,7 +16,14 @@ export type UsageSummary = {
   limitReached: boolean;
 };
 
-export type TranscriptionUsageSummary = UsageSummary;
+export type TranscriptionUsageSummary = UsageSummary & {
+  monthlyUsedSeconds: number;
+  monthlyReservedSeconds: number;
+  monthlyLimitSeconds: number;
+  monthlyRemainingSeconds: number;
+  monthlyResetAt: string;
+  maxDurationSeconds: number;
+};
 export type LectureChatUsageSummary = UsageSummary;
 
 export type TranscriptionUsageMetadata = {

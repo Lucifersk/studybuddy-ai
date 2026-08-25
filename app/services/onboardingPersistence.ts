@@ -13,17 +13,24 @@ export const PRODUCT_EVENT_NAMES = [
   "first_value_reached",
   "signup_prompt_shown",
   "signup_completed_after_value",
+  "limit_warning_shown",
+  "limit_reached",
+  "upgrade_cta_clicked",
+  "plan_comparison_viewed",
 ] as const;
 
 export type ProductEventName = typeof PRODUCT_EVENT_NAMES[number];
 export type OnboardingSourceType = "manual" | "pdf" | "ocr" | "lecture" | "sample";
 export type OnboardingStudyMode = "flashcards" | "quiz" | "lecture-notes" | "transcription";
 export type StudyLevel = "school" | "university" | "competitive-exam" | "certification" | "other";
+export type ProductEventContext = "generation_limit" | "tutor_limit" | "transcription_limit" | "adaptive_limit" | "plans_page" | "dashboard";
 
 export type ProductEventInput = {
   eventName: ProductEventName;
   sourceType: OnboardingSourceType | null;
   studyMode: OnboardingStudyMode | null;
+  plan?: UsageActor["plan"] | null;
+  eventContext?: ProductEventContext | null;
 };
 
 export type OnboardingSummary = {
@@ -54,6 +61,8 @@ const EVENT_SET = new Set<string>(PRODUCT_EVENT_NAMES);
 const SOURCE_SET = new Set<string>(["manual", "pdf", "ocr", "lecture", "sample"]);
 const MODE_SET = new Set<string>(["flashcards", "quiz", "lecture-notes", "transcription"]);
 const LEVEL_SET = new Set<string>(["school", "university", "competitive-exam", "certification", "other"]);
+const PLAN_SET = new Set<string>(["guest", "free", "pro"]);
+const CONTEXT_SET = new Set<string>(["generation_limit", "tutor_limit", "transcription_limit", "adaptive_limit", "plans_page", "dashboard"]);
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new StudyPersistenceError("The onboarding request is invalid.", 400);
@@ -62,15 +71,19 @@ function objectValue(value: unknown) {
 
 export function parseProductEventInput(value: unknown): ProductEventInput {
   const row = objectValue(value);
-  const allowed = new Set(["eventName", "sourceType", "studyMode"]);
+  const allowed = new Set(["eventName", "sourceType", "studyMode", "plan", "eventContext"]);
   if (Object.keys(row).some((key) => !allowed.has(key))) throw new StudyPersistenceError("Product events accept safe metadata only.", 400);
   if (typeof row.eventName !== "string" || !EVENT_SET.has(row.eventName)) throw new StudyPersistenceError("Product event is invalid.", 400);
   if (row.sourceType !== undefined && row.sourceType !== null && (typeof row.sourceType !== "string" || !SOURCE_SET.has(row.sourceType))) throw new StudyPersistenceError("Product event source is invalid.", 400);
   if (row.studyMode !== undefined && row.studyMode !== null && (typeof row.studyMode !== "string" || !MODE_SET.has(row.studyMode))) throw new StudyPersistenceError("Product event study mode is invalid.", 400);
+  if (row.plan !== undefined && row.plan !== null && (typeof row.plan !== "string" || !PLAN_SET.has(row.plan))) throw new StudyPersistenceError("Product event plan is invalid.", 400);
+  if (row.eventContext !== undefined && row.eventContext !== null && (typeof row.eventContext !== "string" || !CONTEXT_SET.has(row.eventContext))) throw new StudyPersistenceError("Product event context is invalid.", 400);
   return {
     eventName: row.eventName as ProductEventName,
     sourceType: (row.sourceType as OnboardingSourceType | undefined) ?? null,
     studyMode: (row.studyMode as OnboardingStudyMode | undefined) ?? null,
+    ...(Object.hasOwn(row, "plan") ? { plan: (row.plan as UsageActor["plan"] | undefined) ?? null } : {}),
+    ...(Object.hasOwn(row, "eventContext") ? { eventContext: (row.eventContext as ProductEventContext | undefined) ?? null } : {}),
   };
 }
 
@@ -89,9 +102,9 @@ export function parseOnboardingPreferences(value: unknown) {
 export async function recordProductEvent(db: D1DatabaseLike, actor: UsageActor, input: ProductEventInput, now = Date.now()) {
   const result = await db.prepare(`
     INSERT OR IGNORE INTO product_events
-      (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,created_at)
-    VALUES (?,?,?,?,?,?,?,?)
-  `).bind(crypto.randomUUID(), actor.actorKey, actor.userId, actor.guestId, input.eventName, input.sourceType, input.studyMode, now).run() as { meta?: { changes?: number } };
+      (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)
+  `).bind(crypto.randomUUID(), actor.actorKey, actor.userId, actor.guestId, input.eventName, input.sourceType, input.studyMode, input.plan ? actor.plan : null, input.eventContext ?? null, now).run() as { meta?: { changes?: number } };
   return { recorded: Number(result?.meta?.changes ?? 0) > 0 };
 }
 

@@ -26,6 +26,7 @@ type RequestRow = {
 };
 
 type CounterRow = { transcription_used_count: number; transcription_reserved_count: number };
+type MonthlyCounterRow = { transcription_used_seconds: number; transcription_reserved_seconds: number };
 const REQUEST_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 const SUPPORTED_AUDIO = new Set(["audio/webm", "audio/webm;codecs=opus", "audio/mp4", "audio/ogg", "audio/ogg;codecs=opus"]);
 
@@ -34,16 +35,32 @@ function nextUtcReset(now: number) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1)).toISOString();
 }
 
+export function utcUsageMonth(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 7);
+}
+
+function nextUtcMonthReset(now: number) {
+  const date = new Date(now);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)).toISOString();
+}
+
 export async function getTranscriptionUsageSummary(db: D1DatabaseLike, actor: UsageActor, now = Date.now()): Promise<TranscriptionUsageSummary> {
   const usageDate = utcUsageDate(now);
-  const row = await db.prepare(`
+  const [row, monthly] = await Promise.all([db.prepare(`
     SELECT transcription_used_count, transcription_reserved_count
     FROM usage_daily_counters WHERE actor_key = ? AND usage_date = ?
-  `).bind(actor.actorKey, usageDate).first<CounterRow>();
+  `).bind(actor.actorKey, usageDate).first<CounterRow>(), db.prepare(`
+    SELECT transcription_used_seconds, transcription_reserved_seconds
+    FROM usage_monthly_counters WHERE actor_key = ? AND usage_month = ?
+  `).bind(actor.actorKey, utcUsageMonth(now)).first<MonthlyCounterRow>()]);
   const limit = PLAN_LIMITS[actor.plan].transcriptionsPerDay;
   const used = Number(row?.transcription_used_count ?? 0);
   const reserved = Number(row?.transcription_reserved_count ?? 0);
   const remaining = Math.max(limit - used - reserved, 0);
+  const monthlyUsedSeconds = Number(monthly?.transcription_used_seconds ?? 0);
+  const monthlyReservedSeconds = Number(monthly?.transcription_reserved_seconds ?? 0);
+  const monthlyLimitSeconds = PLAN_LIMITS[actor.plan].transcriptionMinutesPerMonth * 60;
+  const monthlyRemainingSeconds = Math.max(monthlyLimitSeconds - monthlyUsedSeconds - monthlyReservedSeconds, 0);
   return {
     plan: actor.plan,
     planLabel: planLabel(actor.plan),
@@ -52,8 +69,14 @@ export async function getTranscriptionUsageSummary(db: D1DatabaseLike, actor: Us
     remaining,
     reserved,
     resetAt: nextUtcReset(now),
-    nearLimit: remaining > 0 && remaining <= Math.max(1, Math.ceil(limit * 0.2)),
-    limitReached: remaining === 0,
+    nearLimit: (remaining > 0 && remaining <= Math.max(1, Math.ceil(limit * 0.2))) || (monthlyRemainingSeconds > 0 && monthlyRemainingSeconds <= Math.ceil(monthlyLimitSeconds * 0.2)),
+    limitReached: remaining === 0 || monthlyRemainingSeconds === 0,
+    monthlyUsedSeconds,
+    monthlyReservedSeconds,
+    monthlyLimitSeconds,
+    monthlyRemainingSeconds,
+    monthlyResetAt: nextUtcMonthReset(now),
+    maxDurationSeconds: PLAN_LIMITS[actor.plan].maxLectureMinutes * 60,
   };
 }
 
@@ -89,6 +112,9 @@ async function requestByClientId(db: D1DatabaseLike, actorKey: string, clientReq
 async function databaseError(db: D1DatabaseLike, actor: UsageActor, now: number, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const usage = await getTranscriptionUsageSummary(db, actor, now);
+  if (/transcription-monthly-limit/i.test(message) || usage.monthlyRemainingSeconds === 0) {
+    return new UsagePersistenceError(`You've used this month's ${Math.round(usage.monthlyLimitSeconds / 60)} transcription minutes. Your saved lectures remain available.`, "transcription_monthly_limit_reached", 429, usage);
+  }
   if (/transcription_usage_limit/i.test(message) || usage.limitReached) {
     return new UsagePersistenceError(`You've used today's ${usage.limit} lecture transcriptions. Your limit resets at 00:00 UTC.`, "transcription_usage_limit_reached", 429, usage);
   }
@@ -100,6 +126,10 @@ async function databaseError(db: D1DatabaseLike, actor: UsageActor, now: number,
 
 export async function reserveTranscriptionRequest(db: D1DatabaseLike, actor: UsageActor, raw: TranscriptionUsageMetadata, now = Date.now()) {
   const metadata = validateTranscriptionMetadata(raw);
+  const maxDurationSeconds = PLAN_LIMITS[actor.plan].maxLectureMinutes * 60;
+  if (metadata.totalDurationSeconds > maxDurationSeconds) {
+    throw new UsagePersistenceError(`Your ${planLabel(actor.plan)} plan supports up to ${PLAN_LIMITS[actor.plan].maxLectureMinutes} minutes per lecture. Your audio has not been uploaded.`, "lecture_duration_limit_reached", 429, await getTranscriptionUsageSummary(db, actor, now));
+  }
   const stale = await db.prepare(`SELECT client_request_id FROM transcription_requests WHERE actor_key = ? AND status = 'reserved' AND updated_at < ?`)
     .bind(actor.actorKey, now - TRANSCRIPTION_RESERVATION_TIMEOUT_MS).all<{ client_request_id: string }>();
   for (const request of stale.results) await failTranscriptionRequest(db, actor, request.client_request_id, now);
@@ -114,12 +144,15 @@ export async function reserveTranscriptionRequest(db: D1DatabaseLike, actor: Usa
   }
 
   const usageDate = utcUsageDate(now);
+  const usageMonth = utcUsageMonth(now);
   const dailyLimit = PLAN_LIMITS[actor.plan].transcriptionsPerDay;
+  const monthlyLimitSeconds = PLAN_LIMITS[actor.plan].transcriptionMinutesPerMonth * 60;
   const windowStart = Math.floor(now / TRANSCRIPTION_RATE_LIMIT.windowMs) * TRANSCRIPTION_RATE_LIMIT.windowMs;
   const requestId = existing?.id ?? crypto.randomUUID();
   const operationGuard = `transcription-operation:${requestId}:${now}`;
   const rateGuard = `transcription-rate:${requestId}:${now}`;
   const quotaGuard = `transcription-quota:${requestId}:${now}`;
+  const monthlyQuotaGuard = `transcription-monthly-limit:${requestId}:${now}`;
   const requestStatement = existing
     ? db.prepare(`UPDATE transcription_requests SET plan = ?, daily_limit = ?, usage_date = ?, status = 'reserved', active_segment_index = -1, updated_at = ? WHERE id = ? AND status = 'failed'`)
       .bind(actor.plan, dailyLimit, usageDate, now, existing.id)
@@ -145,7 +178,16 @@ export async function reserveTranscriptionRequest(db: D1DatabaseLike, actor: Usa
         WHERE transcription_used_count + transcription_reserved_count < ?
       `).bind(`${actor.actorKey}:${usageDate}`, actor.actorKey, usageDate, actor.plan, now, now, dailyLimit),
       db.prepare(`INSERT INTO usage_atomic_guards (id, rate_allowed, quota_allowed) VALUES (?, NULL, CASE WHEN changes() = 1 THEN 1 ELSE 0 END)`).bind(quotaGuard),
-      db.prepare(`DELETE FROM usage_atomic_guards WHERE id IN (?, ?, ?)`).bind(operationGuard, rateGuard, quotaGuard),
+      db.prepare(`
+        INSERT INTO usage_monthly_counters (id, actor_key, usage_month, plan, transcription_used_seconds, transcription_reserved_seconds, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+        ON CONFLICT (actor_key, usage_month) DO UPDATE SET plan = excluded.plan,
+          transcription_reserved_seconds = transcription_reserved_seconds + excluded.transcription_reserved_seconds,
+          updated_at = excluded.updated_at
+        WHERE transcription_used_seconds + transcription_reserved_seconds + excluded.transcription_reserved_seconds <= ?
+      `).bind(`${actor.actorKey}:${usageMonth}`, actor.actorKey, usageMonth, actor.plan, metadata.totalDurationSeconds, now, now, monthlyLimitSeconds),
+      db.prepare(`INSERT INTO usage_atomic_guards (id, rate_allowed, quota_allowed) VALUES (?, NULL, CASE WHEN changes() = 1 THEN 1 ELSE 0 END)`).bind(monthlyQuotaGuard),
+      db.prepare(`DELETE FROM usage_atomic_guards WHERE id IN (?, ?, ?, ?)`).bind(operationGuard, rateGuard, quotaGuard, monthlyQuotaGuard),
     ]);
   } catch (error) {
     throw await databaseError(db, actor, now, error);
@@ -190,6 +232,7 @@ export async function failTranscriptionRequest(db: D1DatabaseLike, actor: UsageA
   await db.batch([
     db.prepare(`UPDATE transcription_requests SET status = 'failed', active_segment_index = -1, updated_at = ? WHERE id = ? AND status = 'reserved'`).bind(now, current.id),
     db.prepare(`UPDATE usage_daily_counters SET transcription_reserved_count = MAX(transcription_reserved_count - 1, 0), updated_at = ? WHERE actor_key = ? AND usage_date = ?`).bind(now, actor.actorKey, current.usage_date),
+    db.prepare(`UPDATE usage_monthly_counters SET transcription_reserved_seconds = MAX(transcription_reserved_seconds - ?, 0), updated_at = ? WHERE actor_key = ? AND usage_month = ?`).bind(current.total_duration_seconds, now, actor.actorKey, current.usage_date.slice(0, 7)),
   ]);
 }
 
@@ -203,6 +246,7 @@ export async function completeTranscriptionRequest(db: D1DatabaseLike, actor: Us
   await db.batch([
     db.prepare(`UPDATE transcription_requests SET status = 'succeeded', updated_at = ? WHERE id = ? AND status = 'reserved'`).bind(now, current.id),
     db.prepare(`UPDATE usage_daily_counters SET transcription_reserved_count = MAX(transcription_reserved_count - 1, 0), transcription_used_count = transcription_used_count + 1, updated_at = ? WHERE actor_key = ? AND usage_date = ?`).bind(now, actor.actorKey, current.usage_date),
+    db.prepare(`UPDATE usage_monthly_counters SET transcription_reserved_seconds = MAX(transcription_reserved_seconds - ?, 0), transcription_used_seconds = transcription_used_seconds + ?, updated_at = ? WHERE actor_key = ? AND usage_month = ?`).bind(current.total_duration_seconds, current.total_duration_seconds, now, actor.actorKey, current.usage_date.slice(0, 7)),
     db.prepare(`
       INSERT INTO transcription_usage_events (id, actor_key, user_id, guest_id, request_id, plan, successful, segment_count, duration_seconds, audio_bytes, provider, model, created_at)
       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)

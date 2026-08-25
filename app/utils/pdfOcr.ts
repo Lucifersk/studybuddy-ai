@@ -47,9 +47,9 @@ export function pagesForOcrMode(pdf: ExtractedPdf, mode: PdfStudyMode, range: Pa
   return pdf.pages;
 }
 
-export function countPagesNeedingOcr(pdf: ExtractedPdf, mode: PdfStudyMode, range: PageRange) {
+export function countPagesNeedingOcr(pdf: ExtractedPdf, mode: PdfStudyMode, range: PageRange, maxOcrPages = MAX_OCR_PAGES) {
   const pages = pagesForOcrMode(pdf, mode, range);
-  if (mode === "first-2000") return Math.min(MAX_OCR_PAGES, pages.filter((page) => !isUsablePageText(page)).length);
+  if (mode === "first-2000") return Math.min(maxOcrPages, pages.filter((page) => !isUsablePageText(page)).length);
   return pages.filter((page) => !isUsablePageText(page)).length;
 }
 
@@ -106,17 +106,21 @@ export async function ocrPdfPages(
   range: PageRange,
   signal: AbortSignal,
   onProgress: (progress: OcrProgress) => void,
+  limits: { maxBytes?: number; maxPages?: number; maxOcrPages?: number } = {},
 ): Promise<ExtractedPdf> {
-  if (file.size > MAX_PDF_BYTES) throw new Error("This PDF is too large. Please upload a PDF smaller than 15 MB.");
-  if (candidate.pageCount > MAX_PDF_PAGES) throw new Error(`This PDF has ${candidate.pageCount} pages. Buddy AI supports up to ${MAX_PDF_PAGES} PDF pages.`);
+  const maxBytes = Math.min(limits.maxBytes ?? MAX_PDF_BYTES, 25 * 1024 * 1024);
+  const maxPages = Math.min(limits.maxPages ?? MAX_PDF_PAGES, 200);
+  const maxOcrPages = Math.min(limits.maxOcrPages ?? MAX_OCR_PAGES, 60);
+  if (file.size > maxBytes) throw new Error(`This PDF is too large for your plan. Please upload a PDF smaller than ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
+  if (candidate.pageCount > maxPages) throw new Error(`This PDF has ${candidate.pageCount} pages. Your current plan supports up to ${maxPages} PDF pages.`);
   const selectedPages = pagesForOcrMode(candidate, mode, range);
   const missingPages = selectedPages.filter((page) => !isUsablePageText(page));
-  if (mode !== "first-2000" && missingPages.length > MAX_OCR_PAGES) {
-    throw new OcrLimitError(`This selection has ${missingPages.length} scanned pages. Buddy AI can scan up to ${MAX_OCR_PAGES} pages at a time. Choose a smaller page range.`);
+  if (mode !== "first-2000" && missingPages.length > maxOcrPages) {
+    throw new OcrLimitError(`This selection has ${missingPages.length} scanned pages. Your current plan can scan up to ${maxOcrPages} pages at a time. Choose a smaller range or compare plans.`);
   }
 
   ensureNotCancelled(signal);
-  onProgress({ stage: "preparing", current: 0, total: Math.min(missingPages.length, MAX_OCR_PAGES), pageNumber: null });
+  onProgress({ stage: "preparing", current: 0, total: Math.min(missingPages.length, maxOcrPages), pageNumber: null });
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
   const { createWorker } = await import("tesseract.js");
@@ -171,11 +175,11 @@ export async function ocrPdfPages(
       if (isUsablePageText(target)) {
         accumulatedWords += target.wordCount;
       } else {
-        if (mode === "first-2000" && ocrIndex >= MAX_OCR_PAGES) {
-          throw new OcrLimitError(`Buddy AI reached the ${MAX_OCR_PAGES}-page scan limit before finding 2,000 words. Choose a smaller range or paste the text manually.`);
+        if (mode === "first-2000" && ocrIndex >= maxOcrPages) {
+          throw new OcrLimitError(`Buddy AI reached your ${maxOcrPages}-page scan limit before finding 2,000 words. Choose a smaller range or paste the text manually.`);
         }
         ocrIndex += 1;
-        onProgress({ stage: "reading", current: ocrIndex, total: Math.min(missingPages.length, MAX_OCR_PAGES), pageNumber: selectedPage.pageNumber });
+        onProgress({ stage: "reading", current: ocrIndex, total: Math.min(missingPages.length, maxOcrPages), pageNumber: selectedPage.pageNumber });
         let canvas: HTMLCanvasElement | null = null;
         let page: Awaited<ReturnType<typeof pdf.getPage>> | null = null;
         try {

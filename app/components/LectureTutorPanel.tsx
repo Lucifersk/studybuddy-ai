@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { LectureChapter } from "../services/lectureChapterTypes";
 import type { LectureConversationDetail, LectureConversationSummary, LectureTutorIndexStatus, LectureTutorMessage, LectureTutorScope, LectureTutorSourceRef } from "../services/lectureTutorTypes";
-import { askLectureTutorRequest, deleteLectureConversationRequest, loadLectureConversationRequest, loadLectureTutorRequest, updateLectureTutorIndexRequest } from "../services/lectureClient";
+import { askLectureTutorRequest, deleteLectureConversationRequest, loadLectureConversationRequest, loadLectureTutorRequest, TranscriptionRequestError, updateLectureTutorIndexRequest } from "../services/lectureClient";
+import type { PlanType } from "../utils/planConfig";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Props = {
   lectureId: string;
@@ -38,6 +41,7 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
   const [index, setIndex] = useState<LectureTutorIndexStatus>({ status: "missing", chunkCount: 0, updatedAt: null });
   const [remaining, setRemaining] = useState<number | null>(null);
   const [limit, setLimit] = useState<number | null>(null);
+  const [plan, setPlan] = useState<PlanType>("free");
   const [question, setQuestion] = useState(initialQuestion);
   const [status, setStatus] = useState<"loading" | "idle" | "sending" | "indexing" | "deleting">("loading");
   const [error, setError] = useState("");
@@ -55,7 +59,7 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
     let current = true;
     void loadLectureTutorRequest(lectureId).then(async (data) => {
       if (!current) return;
-      setConversations(data.conversations); setIndex(data.index); setRemaining(data.usage.remaining); setLimit(data.usage.limit);
+      setConversations(data.conversations); setIndex(data.index); setRemaining(data.usage.remaining); setLimit(data.usage.limit); setPlan(data.usage.plan);
       const preferred = initialChapterId ? data.conversations.find((item) => item.chapterId === initialChapterId) : data.conversations[0];
       if (preferred) {
         const detail = await loadLectureConversationRequest(lectureId, preferred.id);
@@ -66,6 +70,11 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
   }, [initialChapterId, lectureId]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [active?.messages.length, status]);
+
+  useEffect(() => {
+    if (remaining === 0) trackProductEvent("limit_reached", { plan, eventContext: "tutor_limit" });
+    else if (remaining !== null && limit !== null && remaining <= Math.max(1, Math.ceil(limit * 0.2))) trackProductEvent("limit_warning_shown", { plan, eventContext: "tutor_limit" });
+  }, [limit, plan, remaining]);
 
   function beginNew(nextScope = scope, nextChapterId = chapterId) {
     setActive(null); setScope(nextScope); setChapterId(nextScope === "chapter" ? nextChapterId : null); setQuestion(""); setError("");
@@ -96,7 +105,7 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
         ? { ...reply.conversation, messages: [...active.messages, reply.userMessage, reply.assistantMessage] }
         : { ...reply.conversation, messages: [reply.userMessage, reply.assistantMessage] };
       setActive(next); setConversations((items) => [reply.conversation, ...items.filter((item) => item.id !== reply.conversation.id)]); setIndex(reply.index); setRemaining(reply.usage.remaining); setLimit(reply.usage.limit);
-    } catch (caught) { setQuestion(value); setError(caught instanceof Error ? caught.message : "I couldn't search this lecture right now. Please try again."); }
+    } catch (caught) { if (caught instanceof TranscriptionRequestError && caught.usage) { setRemaining(caught.usage.remaining); setLimit(caught.usage.limit); setPlan(caught.usage.plan); } setQuestion(value); setError(caught instanceof Error ? caught.message : "I couldn't search this lecture right now. Please try again."); }
     finally { setStatus("idle"); window.setTimeout(() => inputRef.current?.focus(), 0); }
   }
 
@@ -111,6 +120,7 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
   const selectedChapter = chapters.find((chapter) => chapter.id === chapterId) || null;
   return <section className="lecture-tutor-card" aria-labelledby="ask-buddy-heading">
     <header className="tutor-heading"><div><span className="step-label">Grounded AI tutor</span><h2 id="ask-buddy-heading">Ask Buddy</h2><p>Answers come from your edited lecture transcript—not from a generic chatbot.</p></div>{remaining !== null && <span className={`tutor-usage ${remaining === 0 ? "reached" : ""}`}>{remaining} of {limit} replies left</span>}</header>
+    {remaining === 0 && <div className="tutor-limit-message" role="alert">You’ve used today’s Ask Buddy allowance. Your lecture and previous answers remain available. <Link href="/plans" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan, eventContext: "tutor_limit" })}>{plan === "guest" ? "Create a free account" : "Compare plans"}</Link></div>}
     {index.status !== "ready" && <div className="tutor-index-notice" role="status"><div><b>{index.status === "stale" ? "Your transcript changed." : "Prepare this lecture for grounded answers."}</b><span>{index.status === "stale" ? "Update Ask Buddy before the next answer so it never uses stale transcript content." : "A private retrieval index is created once and reused for future questions."}</span></div><button type="button" className="secondary-button" disabled={status === "indexing"} onClick={() => void updateIndex()}>{status === "indexing" ? "Preparing…" : index.status === "stale" ? "Update AI Tutor" : "Prepare Ask Buddy"}</button></div>}
     {error && <div className="lecture-error" role="alert"><b>Ask Buddy needs attention</b><p>{error}</p></div>}
     <div className="tutor-workspace">

@@ -7,6 +7,9 @@ import type { Difficulty, QuizQuestion } from "../types";
 import type { AdaptiveCandidate, AdaptiveFeedback, AdaptivePerformance, AdaptiveQuestion, AdaptiveScopeType, AdaptiveSessionResponse, AdaptiveSummary } from "../services/adaptivePracticeTypes";
 import { chooseAdaptiveQuestion, nextAdaptiveDifficulty, startingDifficulty } from "../utils/adaptiveSelection";
 import { AppHeader } from "./AppHeader";
+import type { PlanOverview } from "../services/planPersistence";
+import { loadPlanOverview } from "../services/planClient";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 const GUEST_KEY = "buddy-ai:adaptive-guest";
 type GuestPayload = { title: string; quiz: QuizQuestion[]; difficulty?: Difficulty };
@@ -50,8 +53,10 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
   const [guestEvents, setGuestEvents] = useState<AdaptivePerformance[]>([]);
   const [guestDifficulty, setGuestDifficulty] = useState<Difficulty>("medium");
   const [reviewMistakes, setReviewMistakes] = useState(false);
+  const [planOverview, setPlanOverview] = useState<PlanOverview | null>(null);
+  const [planLimitReached, setPlanLimitReached] = useState(false);
 
-  useEffect(() => { const timer = window.setTimeout(() => { setScope(querySetup()); setGuest(parseGuestPayload()); }, 0); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => { const timer = window.setTimeout(() => { setScope(querySetup()); setGuest(parseGuestPayload()); }, 0); if (user) void loadPlanOverview().then(setPlanOverview).catch(() => undefined); return () => window.clearTimeout(timer); }, [user]);
   const guestBank = useMemo(() => guest ? guest.quiz.map((item, index) => guestCandidate(item, index, guest.difficulty || "medium", guest.title || "Current study set")) : [], [guest]);
 
   async function start() {
@@ -64,8 +69,14 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
     if (!scope) return;
     try {
       const request = await fetch("/api/adaptive/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...scope, targetQuestionCount: target, generationRequestId: crypto.randomUUID() }) });
-      const body = await request.json() as AdaptiveSessionResponse & { error?: string };
-      if (!request.ok) throw new Error(body.error || "Adaptive practice couldn't start.");
+      const body = await request.json() as AdaptiveSessionResponse & { error?: string; message?: string; code?: string };
+      if (!request.ok) {
+        if (body.code === "adaptive_usage_limit_reached" || body.error === "adaptive_usage_limit_reached") {
+          setPlanLimitReached(true);
+          trackProductEvent("limit_reached", { plan: planOverview?.plan.type || "free", eventContext: "adaptive_limit" });
+        }
+        throw new Error(body.message || body.error || "Adaptive practice couldn't start.");
+      }
       setResponse(body); setQuestion(body.question); setView(body.session.completed ? "summary" : "question");
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Adaptive practice couldn't start."); setView("setup"); }
   }
@@ -104,8 +115,9 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
       {view === "setup" && <section className="adaptive-setup" aria-labelledby="adaptive-heading"><span className="step-label">Personalized practice</span><h1 id="adaptive-heading">Adaptive Practice</h1><p>Buddy changes question difficulty and topic order from your recent answers—without changing the standard quiz.</p>
         {!user && !guest && <div className="adaptive-callout"><b>Start from a generated quiz</b><p>Create study material on the home page, then open Adaptive Practice for a temporary private session.</p><Link className="primary-button link-button" href="/">Create a quiz</Link></div>}
         {user && scope?.scopeType === "weak_topics" && <div className="adaptive-callout"><b>Practice weak topics</b><p>Buddy will prioritize Needs Review and Developing topics, then balance coverage and recent exposure.</p></div>}
-        {(user || guest) && <>{user && scope && <label className="adaptive-count"><span>Practice scope</span><select value={scope.scopeType} onChange={(event) => setScope({ ...scope, scopeType: event.target.value as AdaptiveScopeType })}><option value="weak_topics">Weak Topics</option>{scope.studySetId && <option value="study_set">Current Study Set</option>}{scope.lectureId && <option value="lecture">Current Lecture</option>}{scope.chapterId && <option value="chapter">Current Chapter</option>}<option value="mixed">Mixed Review</option></select></label>}<label className="adaptive-count"><span>Session length</span><select value={target} onChange={(event) => setTarget(Number(event.target.value))}>{[5, 10, 15, 20, 30].map((count) => <option key={count} value={count}>{count} questions</option>)}</select></label><button type="button" className="primary-button adaptive-start" onClick={() => void start()}>Start Adaptive Practice</button></>}
+        {(user || guest) && <>{user && scope && <label className="adaptive-count"><span>Practice scope</span><select value={scope.scopeType} onChange={(event) => setScope({ ...scope, scopeType: event.target.value as AdaptiveScopeType })}><option value="weak_topics">Weak Topics</option>{scope.studySetId && <option value="study_set">Current Study Set</option>}{scope.lectureId && <option value="lecture">Current Lecture</option>}{scope.chapterId && <option value="chapter">Current Chapter</option>}<option value="mixed">Mixed Review</option></select></label>}<label className="adaptive-count"><span>Session length</span><select value={target} onChange={(event) => setTarget(Number(event.target.value))}>{[5, 10, 15, 20, 30].map((count) => <option key={count} value={count}>{count} questions</option>)}</select></label>{planOverview && <p className="adaptive-allowance">{planOverview.usage.adaptive.remaining} of {planOverview.usage.adaptive.limit} Adaptive sessions left today</p>}<button type="button" className="primary-button adaptive-start" disabled={planLimitReached || Boolean(planOverview?.usage.adaptive.limitReached)} onClick={() => void start()}>Start Adaptive Practice</button></>}
         {error && <p className="adaptive-error" role="alert">{error}</p>}
+        {(planLimitReached || planOverview?.usage.adaptive.limitReached) && <p className="adaptive-limit-note">Your existing quizzes and saved material remain available. <Link href="/plans" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: planOverview?.plan.type || "free", eventContext: "adaptive_limit" })}>Compare plans</Link></p>}
       </section>}
       {view === "loading" && <section className="adaptive-loading" role="status"><span>✦</span><h1>Preparing your best next question…</h1><p>Buddy is balancing difficulty, weak areas, and recent exposure.</p></section>}
       {view === "question" && question && response && <section className="adaptive-workspace">

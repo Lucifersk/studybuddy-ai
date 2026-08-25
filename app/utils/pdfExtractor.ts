@@ -5,9 +5,11 @@ import { cleanupExtractedText, isUsablePageText } from "./pdfTextQuality.ts";
 export const MAX_PDF_BYTES = 15 * 1024 * 1024;
 export const MAX_PDF_PAGES = 100;
 
-export async function extractTextFromPdf(file: File): Promise<ExtractedPdf> {
-  if (file.size > MAX_PDF_BYTES) {
-    throw new Error("This PDF is too large. Please upload a PDF smaller than 15 MB.");
+export async function extractTextFromPdf(file: File, limits: { maxBytes?: number; maxPages?: number } = {}): Promise<ExtractedPdf> {
+  const maxBytes = Math.min(limits.maxBytes ?? MAX_PDF_BYTES, 25 * 1024 * 1024);
+  const maxPages = Math.min(limits.maxPages ?? MAX_PDF_PAGES, 200);
+  if (file.size > maxBytes) {
+    throw new Error(`This PDF is too large for your plan. Please upload a PDF smaller than ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
   }
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
@@ -16,8 +18,8 @@ export async function extractTextFromPdf(file: File): Promise<ExtractedPdf> {
   const loadingTask = pdfjs.getDocument({ data });
   const document = await loadingTask.promise;
   try {
-    if (document.numPages > MAX_PDF_PAGES) {
-      throw new Error(`This PDF has ${document.numPages} pages. Buddy AI currently supports up to ${MAX_PDF_PAGES} pages at a time. Please upload a shorter PDF.`);
+    if (document.numPages > maxPages) {
+      throw new Error(`This PDF has ${document.numPages} pages. Your current plan supports up to ${maxPages} pages at a time. Please upload a shorter PDF or compare plans.`);
     }
     const pages: PdfPage[] = [];
 

@@ -1,8 +1,11 @@
-import type { OnboardingSourceType, OnboardingStudyMode, ProductEventName } from "../services/onboardingPersistence";
+import type { OnboardingSourceType, OnboardingStudyMode, ProductEventContext, ProductEventName } from "../services/onboardingPersistence";
+import type { PlanType } from "./planConfig";
 
 type SafeProductMetadata = {
   sourceType?: OnboardingSourceType;
   studyMode?: OnboardingStudyMode;
+  plan?: PlanType;
+  eventContext?: ProductEventContext;
 };
 
 export function trackProductEvent(eventName: ProductEventName, metadata: SafeProductMetadata = {}) {
@@ -10,6 +13,8 @@ export function trackProductEvent(eventName: ProductEventName, metadata: SafePro
     eventName,
     sourceType: metadata.sourceType ?? null,
     studyMode: metadata.studyMode ?? null,
+    plan: metadata.plan ?? null,
+    eventContext: metadata.eventContext ?? null,
   };
   void fetch("/api/onboarding/events", {
     method: "POST",

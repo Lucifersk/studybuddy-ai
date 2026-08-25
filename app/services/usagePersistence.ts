@@ -4,6 +4,7 @@ import {
   GENERATION_RATE_LIMIT,
   GENERATION_RESERVATION_TIMEOUT_MS,
   PLAN_LIMITS,
+  TECHNICAL_LIMITS,
   planLabel,
   type PlanType,
 } from "../utils/planConfig.ts";
@@ -119,7 +120,7 @@ export function validateGenerationUsageMetadata(value: GenerationUsageMetadata):
   if (!Number.isInteger(value.chunkCount) || value.chunkCount < 1 || value.chunkCount > 100 || !Number.isInteger(value.chunkIndex) || value.chunkIndex < 0 || value.chunkIndex >= value.chunkCount) {
     throw new UsagePersistenceError("Generation section information is invalid.", "invalid_generation_request", 400);
   }
-  if (value.pageCount !== null && (!Number.isInteger(value.pageCount) || value.pageCount < 1 || value.pageCount > 100)) {
+  if (value.pageCount !== null && (!Number.isInteger(value.pageCount) || value.pageCount < 1 || value.pageCount > TECHNICAL_LIMITS.maxPdfPages)) {
     throw new UsagePersistenceError("PDF page count is invalid.", "invalid_generation_request", 400);
   }
   return value;
@@ -160,6 +161,9 @@ async function usageErrorFromDatabase(db: D1DatabaseLike, actor: UsageActor, now
 
 export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageActor, rawMetadata: GenerationUsageMetadata, now = Date.now()) {
   const metadata = validateGenerationUsageMetadata(rawMetadata);
+  if ((metadata.sourceType === "pdf" || metadata.sourceType === "ocr") && metadata.pageCount !== null && metadata.pageCount > PLAN_LIMITS[actor.plan].maxPdfPages) {
+    throw new UsagePersistenceError(`Your ${planLabel(actor.plan)} plan supports PDFs up to ${PLAN_LIMITS[actor.plan].maxPdfPages} pages. Choose a smaller PDF or compare plans.`, "pdf_plan_limit_reached", 429, await getUsageSummary(db, actor, now));
+  }
   const staleBefore = now - GENERATION_RESERVATION_TIMEOUT_MS;
   const stale = await db.prepare(`
     SELECT client_request_id

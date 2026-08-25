@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
@@ -46,9 +46,10 @@ class Database {
 
 async function database() {
   const db = new Database();
-  for (let index = 0; index <= 13; index += 1) {
-    const names = ["0000_strong_pride.sql", "0001_lonely_molly_hayes.sql", "0002_perpetual_ghost_rider.sql", "0003_equal_captain_marvel.sql", "0004_amused_the_leader.sql", "0005_brave_morph.sql", "0006_safe_titania.sql", "0007_concerned_dexter_bennett.sql", "0008_tricky_gateway.sql", "0009_pale_darwin.sql", "0010_bizarre_trish_tilby.sql", "0011_faithful_diamondback.sql", "0012_vengeful_romulus.sql", "0013_tranquil_gargoyle.sql", "0014_flimsy_calypso.sql"];
-    const migration = await readFile(new URL(`../drizzle/${names[index]}`, import.meta.url), "utf8");
+  const directory = new URL("../drizzle/", import.meta.url);
+  const names = (await readdir(directory)).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
+  for (const name of names) {
+    const migration = await readFile(new URL(name, directory), "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) db.sqlite.exec(statement);
   }
   return db;
@@ -103,6 +104,8 @@ test("transcription usage is separate, success-based, segmented once, and safe",
   assert.deepEqual({ ...(await getTranscriptionUsageSummary(db, actor, now + 101)) }, {
     plan: "guest", planLabel: "Guest", used: 1, limit: 1, remaining: 0, reserved: 0,
     resetAt: "2026-08-24T00:00:00.000Z", nearLimit: false, limitReached: true,
+    monthlyUsedSeconds: 120, monthlyReservedSeconds: 0, monthlyLimitSeconds: 900,
+    monthlyRemainingSeconds: 780, monthlyResetAt: "2026-09-01T00:00:00.000Z", maxDurationSeconds: 900,
   });
   assert.equal((await getUsageSummary(db, actor, now + 101)).used, 0);
   await assert.rejects(reserveTranscriptionRequest(db, actor, metadata("transcription_blocked_123"), now + 61_000), (error) => error instanceof UsagePersistenceError && error.code === "transcription_usage_limit_reached");

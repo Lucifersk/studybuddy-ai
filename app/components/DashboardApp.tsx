@@ -10,6 +10,8 @@ import { filterAndSortStudySets, type StudySetSort, type StudySetSourceFilter } 
 import { AppHeader } from "./AppHeader";
 import { FirstTimeDashboard } from "./FirstTimeDashboard";
 import { StudySetActions } from "./StudySetActions";
+import type { PlanOverview } from "../services/planPersistence";
+import { loadPlanOverview } from "../services/planClient";
 
 type Props = { user: ChatGPTUser; signInPath: string; signOutPath: string };
 const SESSION_KEY = "buddy-ai:auth-redirect-study-session";
@@ -72,6 +74,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   const [sort, setSort] = useState<StudySetSort>("updated");
   const [notice, setNotice] = useState("");
   const [onboarding, setOnboarding] = useState<OnboardingSummary | null>(null);
+  const [planOverview, setPlanOverview] = useState<PlanOverview | null>(null);
 
   const load = useCallback(() => {
     setError("");
@@ -108,6 +111,13 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!data || onboarding?.isFirstTime) return;
+    let active = true;
+    void loadPlanOverview().then((value) => { if (active) setPlanOverview(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [data, onboarding?.isFirstTime]);
 
   const libraryItems = useMemo(() => data ? [...data.studySets, ...data.lectures] : [], [data]);
   const visibleSets = useMemo(() => filterAndSortStudySets(libraryItems, query, sourceFilter, sort), [libraryItems, query, sourceFilter, sort]);
@@ -170,6 +180,11 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
 
         {data && !onboarding?.isFirstTime && (
           <>
+            {planOverview && <section className="dashboard-usage-card" aria-labelledby="dashboard-usage-heading">
+              <div><span className={`account-plan-badge ${planOverview.plan.type}`}>{planOverview.plan.label}</span><h2 id="dashboard-usage-heading">Your plan &amp; usage</h2><p>Saved materials and reviews stay available even when an AI allowance is reached.</p></div>
+              <div className="dashboard-usage-values"><span><b>{planOverview.usage.ai.remaining}</b> AI generations left today</span><span><b>{planOverview.usage.tutor.remaining}</b> Ask Buddy replies left today</span><span><b>{Math.floor(planOverview.usage.transcription.monthlyRemainingSeconds / 60)}</b> transcription min left this month</span></div>
+              <Link className="secondary-button link-button" href="/plans">View Plans</Link>
+            </section>}
             <section className="daily-review-card dashboard-plan-card" aria-labelledby="dashboard-plan-heading">
               <div className="daily-review-icon" aria-hidden="true">✦</div>
               <div className="daily-review-copy"><span className="step-label">Personalized schedule</span><h2 id="dashboard-plan-heading">Today’s Study Plan</h2>{data.todayPlan ? <p><b>{data.todayPlan.totalTasks ? `${data.todayPlan.completedTasks} of ${data.todayPlan.totalTasks} tasks complete` : "Today is clear"}</b><span>{data.todayPlan.plannedMinutes} planned minutes · {data.todayPlan.title}</span></p> : <p><b>Turn your progress into a daily plan.</b><span>Buddy prioritizes due cards and weaker topics within your available time.</span></p>}</div>

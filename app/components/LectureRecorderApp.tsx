@@ -70,6 +70,8 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
   const [savedLectureId, setSavedLectureId] = useState("");
   const [notesDraft, setNotesDraft] = useState<NotesDraft | null>(null);
   const [studyDraft, setStudyDraft] = useState<LectureStudyDraft | null>(null);
+  const planRecordingSeconds = usage?.maxDurationSeconds ?? MAX_LECTURE_SECONDS;
+  const maxRecordingSeconds = usage ? Math.min(planRecordingSeconds, usage.monthlyRemainingSeconds) : planRecordingSeconds;
 
   const stateRef = useRef(state);
   const elapsedRef = useRef(0);
@@ -123,9 +125,9 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
     const timer = window.setInterval(() => {
       if (stateRef.current !== "recording") return;
       setElapsed((current) => {
-        const next = Math.min(current + 1, MAX_LECTURE_SECONDS);
+        const next = Math.min(current + 1, maxRecordingSeconds);
         elapsedRef.current = next;
-        if (next >= MAX_LECTURE_SECONDS) window.setTimeout(() => finishRecordingRef.current(), 0);
+        if (next >= maxRecordingSeconds) window.setTimeout(() => finishRecordingRef.current(), 0);
         return next;
       });
       segmentElapsedRef.current += 1;
@@ -135,7 +137,13 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
       }
     }, 1_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [maxRecordingSeconds]);
+
+  useEffect(() => {
+    if (!usage) return;
+    if (usage.limitReached) trackProductEvent("limit_reached", { plan: usage.plan, eventContext: "transcription_limit" });
+    else if (usage.nearLimit) trackProductEvent("limit_warning_shown", { plan: usage.plan, eventContext: "transcription_limit" });
+  }, [usage]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -319,7 +327,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
         </header>
 
         <section className="lecture-card" aria-labelledby="recorder-heading">
-          <div className="lecture-card-heading"><div><h2 id="recorder-heading">Lecture recorder</h2><p>Up to 90 minutes · English and mixed-language speech supported</p></div>{usage && <span className={usage.limitReached ? "lecture-usage reached" : "lecture-usage"}>{usage.remaining} of {usage.limit} left today</span>}</div>
+          <div className="lecture-card-heading"><div><h2 id="recorder-heading">Lecture recorder</h2><p>Up to {Math.round(planRecordingSeconds / 60)} minutes per lecture · English and mixed-language speech supported</p></div>{usage && <span className={usage.limitReached ? "lecture-usage reached" : "lecture-usage"}>{Math.floor(usage.monthlyRemainingSeconds / 60)} of {Math.round(usage.monthlyLimitSeconds / 60)} min left this month</span>}</div>
           <label className="lecture-title"><span>Lecture title</span><input value={title} maxLength={100} disabled={active || state === "requesting" || state === "processing" || state === "transcribing"} onChange={(event) => setTitle(event.target.value)} /></label>
 
           {supported === false ? <div className="lecture-error" role="alert"><b>Recording isn’t supported in this browser.</b><p>Use a current version of Chrome, Edge, Firefox, or Safari on a secure connection.</p></div> : (
@@ -336,7 +344,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
                 {state === "error" && "Recording needs attention"}
                 {state === "complete" && "Transcript complete"}
               </p>
-              {elapsed >= LECTURE_WARNING_SECONDS && active && <p className="duration-warning" role="status">This recording will stop automatically at 90 minutes.</p>}
+              {elapsed >= Math.min(LECTURE_WARNING_SECONDS, Math.max(60, maxRecordingSeconds - 300)) && active && <p className="duration-warning" role="status">This recording will stop automatically at {Math.round(maxRecordingSeconds / 60)} minutes.</p>}
               <div className="recorder-actions">
                 {(state === "idle" || (state === "error" && !hasRetainedAudio)) && <button className="primary-button record-button" type="button" disabled={!supported || usage?.limitReached || !title.trim()} onClick={() => void startRecording()}><span aria-hidden="true">●</span> Start recording</button>}
                 {state === "recording" && <><button className="secondary-button" type="button" onClick={pauseRecording}>Ⅱ Pause</button><button className="danger-button" type="button" onClick={() => setConfirmStop(true)}>■ Stop</button></>}
@@ -345,7 +353,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
                 {state === "error" && hasRetainedAudio && <><button className="primary-button" type="button" onClick={retryTranscription}>Retry transcription</button><button className="text-button" type="button" onClick={() => void cancelRecording()}>Discard audio</button></>}
               </div>
               {state === "idle" && <small className="permission-note">Your browser will ask for microphone permission. Audio exists only temporarily in this tab until transcription finishes.</small>}
-              {usage?.limitReached && <p className="duration-warning">Daily transcription limit reached. It resets at 00:00 UTC. <Link href="/plans">Compare plans</Link></p>}
+              {usage?.limitReached && <p className="duration-warning" role="alert">{usage.monthlyRemainingSeconds === 0 ? `Monthly transcription allowance reached. It resets ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(usage.monthlyResetAt))}.` : "Daily transcription limit reached. It resets at 00:00 UTC."} Your saved lectures remain available. <Link href="/plans" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usage.plan, eventContext: "transcription_limit" })}>{usage.plan === "guest" ? "Create a free account" : "Compare plans"}</Link></p>}
             </div>
           )}
           {state === "transcribing" && <div className="transcription-progress" aria-label="Transcription progress"><span style={{ width: `${progress.total ? progress.current / progress.total * 100 : 0}%` }} /></div>}

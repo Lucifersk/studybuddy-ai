@@ -63,6 +63,16 @@ const MIGRATIONS = [
   "0004_amused_the_leader.sql",
   "0005_brave_morph.sql",
   "0006_safe_titania.sql",
+  "0007_concerned_dexter_bennett.sql",
+  "0008_tricky_gateway.sql",
+  "0009_pale_darwin.sql",
+  "0010_bizarre_trish_tilby.sql",
+  "0011_faithful_diamondback.sql",
+  "0012_vengeful_romulus.sql",
+  "0013_tranquil_gargoyle.sql",
+  "0014_flimsy_calypso.sql",
+  "0015_heavy_lucky_pierre.sql",
+  "0016_curly_jigsaw.sql",
 ];
 
 async function createDatabase() {
@@ -96,9 +106,9 @@ async function successfulAiGeneration(db, actor, id, now, overrides = {}) {
 
 test("central plan limits and UTC calendar reset are stable", () => {
   assert.deepEqual(PLAN_LIMITS, {
-    guest: { aiGenerationsPerDay: 3, transcriptionsPerDay: 1, lectureChatMessagesPerDay: 5 },
-    free: { aiGenerationsPerDay: 10, transcriptionsPerDay: 3, lectureChatMessagesPerDay: 20 },
-    pro: { aiGenerationsPerDay: 100, transcriptionsPerDay: 20, lectureChatMessagesPerDay: 200 },
+    guest: { aiGenerationsPerDay: 3, transcriptionsPerDay: 1, transcriptionMinutesPerMonth: 15, maxLectureMinutes: 15, lectureChatMessagesPerDay: 5, maxPdfBytes: 5 * 1024 * 1024, maxPdfPages: 30, maxOcrPagesPerPdf: 10, adaptiveSessionsPerDay: 1 },
+    free: { aiGenerationsPerDay: 10, transcriptionsPerDay: 3, transcriptionMinutesPerMonth: 120, maxLectureMinutes: 30, lectureChatMessagesPerDay: 20, maxPdfBytes: 15 * 1024 * 1024, maxPdfPages: 100, maxOcrPagesPerPdf: 30, adaptiveSessionsPerDay: 3 },
+    pro: { aiGenerationsPerDay: 100, transcriptionsPerDay: 20, transcriptionMinutesPerMonth: 1_000, maxLectureMinutes: 90, lectureChatMessagesPerDay: 200, maxPdfBytes: 25 * 1024 * 1024, maxPdfPages: 200, maxOcrPagesPerPdf: 60, adaptiveSessionsPerDay: 20 },
   });
   assert.equal(utcUsageDate(Date.UTC(2026, 7, 23, 23, 59, 59)), "2026-08-23");
   assert.equal(utcUsageDate(Date.UTC(2026, 7, 24, 0, 0, 0)), "2026-08-24");
