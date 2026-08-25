@@ -5,7 +5,7 @@ import test from "node:test";
 import { PLAN_FEATURES, PLAN_LIMITS, TECHNICAL_LIMITS } from "../app/utils/planConfig.ts";
 import { actorForGuest, actorForUser, failGenerationRequest, reserveGenerationRequest, UsagePersistenceError } from "../app/services/usagePersistence.ts";
 import { claimTranscriptionSegment, completeTranscriptionRequest, getTranscriptionUsageSummary, recordTranscriptionSegment, reserveTranscriptionRequest } from "../app/services/transcriptionUsagePersistence.ts";
-import { getPlanOverview, releaseAdaptiveSessionAllowance, reserveAdaptiveSessionAllowance } from "../app/services/planPersistence.ts";
+import { completeAdaptiveSessionAllowance, getPlanOverview, releaseAdaptiveSessionAllowance, reserveAdaptiveSessionAllowance } from "../app/services/planPersistence.ts";
 import { parseProductEventInput } from "../app/services/onboardingPersistence.ts";
 
 class Statement {
@@ -85,19 +85,34 @@ test("PDF plan pages and Adaptive sessions are enforced atomically on the server
   const guest = actorForGuest("phase4b-pdf-guest");
   await assert.rejects(reserveGenerationRequest(db, guest, { generationRequestId: "phase4b_pdf_guest", generationType: "flashcards", sourceType: "pdf", chunkCount: 1, chunkIndex: 0, pageCount: 31 }), (error) => error instanceof UsagePersistenceError && error.code === "pdf_plan_limit_reached");
   const guestAdaptiveNow = Date.UTC(2026, 7, 8, 7);
-  await reserveAdaptiveSessionAllowance(db, guest, guestAdaptiveNow);
-  await assert.rejects(reserveAdaptiveSessionAllowance(db, guest, guestAdaptiveNow), (error) => error instanceof UsagePersistenceError && error.code === "adaptive_usage_limit_reached");
+  await reserveAdaptiveSessionAllowance(db, guest, "guest-adaptive-1", guestAdaptiveNow);
+  await assert.rejects(reserveAdaptiveSessionAllowance(db, guest, "guest-adaptive-2", guestAdaptiveNow), (error) => error instanceof UsagePersistenceError && error.code === "adaptive_usage_limit_reached");
   const free = actorForUser("phase4b-adaptive", "free");
   const allowed = await reserveGenerationRequest(db, free, { generationRequestId: "phase4b_pdf_free", generationType: "quiz", sourceType: "ocr", chunkCount: 1, chunkIndex: 0, pageCount: 100 });
   assert.equal(allowed.status, "reserved");
   await failGenerationRequest(db, free, "phase4b_pdf_free");
   await assert.rejects(reserveGenerationRequest(db, free, { generationRequestId: "phase4b_pdf_free_block", generationType: "quiz", sourceType: "pdf", chunkCount: 1, chunkIndex: 0, pageCount: 101 }), (error) => error instanceof UsagePersistenceError && error.code === "pdf_plan_limit_reached");
   const now = Date.UTC(2026, 7, 8, 8);
-  await Promise.all(Array.from({ length: PLAN_LIMITS.free.adaptiveSessionsPerDay }, () => reserveAdaptiveSessionAllowance(db, free, now)));
-  await assert.rejects(reserveAdaptiveSessionAllowance(db, free, now), (error) => error instanceof UsagePersistenceError && error.code === "adaptive_usage_limit_reached");
-  await releaseAdaptiveSessionAllowance(db, free, now);
-  await reserveAdaptiveSessionAllowance(db, free, now);
+  const adaptiveIds = Array.from({ length: PLAN_LIMITS.free.adaptiveSessionsPerDay }, (_, index) => `free-adaptive-${index}`);
+  await Promise.all(adaptiveIds.map((id) => reserveAdaptiveSessionAllowance(db, free, id, now)));
+  await assert.rejects(reserveAdaptiveSessionAllowance(db, free, "free-adaptive-blocked", now), (error) => error instanceof UsagePersistenceError && error.code === "adaptive_usage_limit_reached");
+  await releaseAdaptiveSessionAllowance(db, free, adaptiveIds[0], now);
+  await reserveAdaptiveSessionAllowance(db, free, adaptiveIds[0], now);
   assert.equal((await getPlanOverview(db, free, now)).usage.adaptive.remaining, 0);
+});
+
+test("Adaptive allowance retries are idempotent for the same actor and request ID", async () => {
+  const db = await database();
+  const actor = actorForUser("phase4b-adaptive-idempotent", "free");
+  const now = Date.UTC(2026, 7, 8, 9);
+  const first = await reserveAdaptiveSessionAllowance(db, actor, "adaptive-idempotency-1", now, "adaptive-session-1");
+  assert.equal(first.duplicate, false);
+  await completeAdaptiveSessionAllowance(db, actor, "adaptive-idempotency-1", "adaptive-session-1", now + 1);
+  const retry = await reserveAdaptiveSessionAllowance(db, actor, "adaptive-idempotency-1", now + 2, "ignored-session");
+  assert.equal(retry.duplicate, true);
+  assert.equal(retry.status, "succeeded");
+  assert.equal(retry.resource_id, "adaptive-session-1");
+  assert.equal((await getPlanOverview(db, actor, now + 3)).usage.adaptive.used, 1);
 });
 
 test("plan metrics accept only enumerated safe metadata and first-time UX remains value-first", async () => {

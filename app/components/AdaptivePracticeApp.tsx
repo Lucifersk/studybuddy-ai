@@ -64,7 +64,7 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
     if (!user) {
       if (!guestBank.length) { setError("Create a quiz first, then choose Adaptive Practice."); setView("setup"); return; }
       try {
-        const allowance = await fetch("/api/usage/adaptive", { method: "POST" });
+        const allowance = await fetch("/api/usage/adaptive", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clientRequestId: crypto.randomUUID() }) });
         const body = await allowance.json().catch(() => ({})) as { usage?: PlanOverview["usage"]["adaptive"]; message?: string; error?: string; code?: string };
         if (!allowance.ok || !body.usage) {
           if (body.code === "adaptive_usage_limit_reached" || body.error === "adaptive_usage_limit_reached") {

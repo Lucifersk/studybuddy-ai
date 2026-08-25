@@ -111,8 +111,9 @@ function summary(rows: EventRow[]): AdaptiveSummary {
 
 async function ownedSession(db: D1DatabaseLike, userId: string, id: string) { if (!ID.test(id)) throw new StudyPersistenceError("Adaptive session not found.", 404); const row = await db.prepare("SELECT * FROM adaptive_practice_sessions WHERE id=? AND user_id=? LIMIT 1").bind(id, userId).first<SessionRow>(); if (!row) throw new StudyPersistenceError("Adaptive session not found.", 404); return row; }
 
-export async function createAdaptiveSession(db: D1DatabaseLike, userId: string, raw: unknown, generator: AdaptiveGenerator, now = Date.now()): Promise<AdaptiveSessionResponse & { generatedSource: "ai" | "smart-fallback" | null }> {
-  const input = parseAdaptiveSessionInput(raw); const scope = await resolveScope(db, userId, input, now); const id = crypto.randomUUID(); await seedSavedQuestions(db, userId, scope.selected, now);
+export async function createAdaptiveSession(db: D1DatabaseLike, userId: string, raw: unknown, generator: AdaptiveGenerator, now = Date.now(), sessionId = crypto.randomUUID()): Promise<AdaptiveSessionResponse & { generatedSource: "ai" | "smart-fallback" | null }> {
+  if (!ID.test(sessionId)) throw new StudyPersistenceError("Adaptive session ID is invalid.", 400);
+  const input = parseAdaptiveSessionInput(raw); const scope = await resolveScope(db, userId, input, now); const id = sessionId; await seedSavedQuestions(db, userId, scope.selected, now);
   let pool = await candidates(db, userId, scope.selected, scope.insightByKey); let generatedSource: "ai" | "smart-fallback" | null = null;
   if (pool.filter((candidate) => candidate.difficulty === scope.difficulty).length < Math.min(3, input.targetQuestionCount)) {
     try { const generated = await generator({ sourceContext: scope.primary.source_text, sourceType: scope.primary.source_type, topic: sourceTopic(scope.primary).title, difficulty: scope.difficulty, count: Math.min(5, input.targetQuestionCount), sessionId: id }); generatedSource = generated.source; await saveGenerated(db, userId, scope.primary, scope.difficulty, generated, now); pool = await candidates(db, userId, scope.selected, scope.insightByKey); }

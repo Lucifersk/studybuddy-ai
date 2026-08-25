@@ -506,6 +506,21 @@ export const usageMonthlyCounters = sqliteTable("usage_monthly_counters", {
   uniqueIndex("usage_monthly_actor_month_unique").on(table.actorKey, table.usageMonth),
 ]);
 
+export const adaptiveUsageRequests = sqliteTable("adaptive_usage_requests", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  clientRequestId: text("client_request_id").notNull(),
+  usageDate: text("usage_date").notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
+  status: text("status", { enum: ["reserved", "succeeded", "failed"] }).notNull(),
+  resourceId: text("resource_id"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("adaptive_usage_actor_client_unique").on(table.actorKey, table.clientRequestId),
+  index("adaptive_usage_actor_date_idx").on(table.actorKey, table.usageDate),
+]);
+
 export const generationRateWindows = sqliteTable("generation_rate_windows", {
   id: text("id").primaryKey(),
   actorKey: text("actor_key").notNull(),

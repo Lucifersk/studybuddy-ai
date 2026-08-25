@@ -30,7 +30,7 @@ test("server-renders the Buddy AI study workspace", async () => {
   const html = await response.text();
   assert.match(html, /<title>Buddy AI — Turn notes into study superpowers<\/title>/i);
   assert.match(html, /aria-label="Buddy AI home"/i);
-  assert.match(html, /PDF only · maximum 15 MB and 100 pages/i);
+  assert.match(html, /PDF only · 5 MB and 30 pages on your plan/i);
   assert.match(html, /Generate Flashcards/i);
   assert.match(html, /Generate Quiz/i);
   assert.match(html, /Guest mode/i);
