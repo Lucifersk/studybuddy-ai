@@ -288,7 +288,7 @@ export function InputScreen({
                   )}
                 </fieldset>
 
-                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Your {usageSummary?.planLabel || "Guest"} plan can scan up to {pdfLimits.maxOcrPagesPerPdf} pages at a time. Choose a smaller range or <Link href="/plans">compare plans</Link>.</p>}
+                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Your {usageSummary?.planLabel || "Guest"} plan can scan up to {pdfLimits.maxOcrPagesPerPdf} pages at a time. Choose a smaller range or <Link href="/pricing?source=pdf_limit&returnTo=%2F">view Pro</Link>.</p>}
                 {pdfStudyMode === "first-2000" && <p className="ocr-mode-note">OCR will read pages in order and stop when it reaches 2,000 words or your {pdfLimits.maxOcrPagesPerPdf}-page scan limit.</p>}
                 {ocrMessage && pendingOcr && <p className={/couldn't|limit|cancelled/i.test(ocrMessage) ? "ocr-limit" : "ocr-mode-note"} role="status">{ocrMessage}</p>}
 
@@ -352,9 +352,9 @@ export function InputScreen({
                 <span style={{ width: `${Math.min(100, (usageSummary.used / usageSummary.limit) * 100)}%` }} />
               </div>
               {usageSummary.limitReached ? (
-                <p>You’ve used today’s {usageSummary.planLabel} AI allowance. Your notes and saved material are still available. It resets at 00:00 UTC. <Link href="/plans" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usageSummary.plan, eventContext: "generation_limit" })}>{usageSummary.plan === "guest" ? "Create a free account" : "Compare plans"}</Link></p>
+                <p>You’ve used today’s {usageSummary.planLabel} AI allowance. Your notes and saved material are still available. It resets at 00:00 UTC. <Link href="/pricing?source=generation_limit&returnTo=%2F" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usageSummary.plan, eventContext: "generation_limit" })}>{usageSummary.plan === "guest" ? "Create a free account" : "View Pro"}</Link></p>
               ) : usageSummary.nearLimit ? (
-                <p>You have {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} left today. <Link href="/plans">View plan limits</Link></p>
+                <p>You have {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} left today. <Link href="/pricing">View plan limits</Link></p>
               ) : null}
             </>
           ) : (

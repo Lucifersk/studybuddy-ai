@@ -43,12 +43,12 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
                 <a href="/mistakes" onClick={onNavigate} aria-current={active === "mistakes" ? "page" : undefined}>Mistake Notebook</a>
                 <a href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</a>
                 <a href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
-                <a href="/plans" onClick={onNavigate}>Plans</a>
+                <a href="/pricing" onClick={onNavigate}>Pricing</a>
               </div>
             </details>
           </>
         )}
-        <a className="plans-link" href="/plans" onClick={onNavigate}>Plans</a>
+        <a className="plans-link" href="/pricing" onClick={onNavigate}>Pricing</a>
         <AuthNav user={user} signInPath={signInPath} signOutPath={signOutPath} onAuthNavigate={onNavigate} />
       </div>
     </nav>

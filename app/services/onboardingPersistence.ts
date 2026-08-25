@@ -17,13 +17,19 @@ export const PRODUCT_EVENT_NAMES = [
   "limit_reached",
   "upgrade_cta_clicked",
   "plan_comparison_viewed",
+  "pricing_viewed",
+  "upgrade_clicked",
+  "checkout_started",
+  "checkout_returned",
+  "subscription_activated",
+  "subscription_canceled",
 ] as const;
 
 export type ProductEventName = typeof PRODUCT_EVENT_NAMES[number];
 export type OnboardingSourceType = "manual" | "pdf" | "ocr" | "lecture" | "sample";
 export type OnboardingStudyMode = "flashcards" | "quiz" | "lecture-notes" | "transcription";
 export type StudyLevel = "school" | "university" | "competitive-exam" | "certification" | "other";
-export type ProductEventContext = "generation_limit" | "tutor_limit" | "transcription_limit" | "adaptive_limit" | "plans_page" | "dashboard";
+export type ProductEventContext = "generation_limit" | "tutor_limit" | "transcription_limit" | "lecture_limit" | "pdf_limit" | "adaptive_limit" | "plans_page" | "pricing_page" | "account_page" | "checkout_return" | "billing_portal" | "dashboard";
 
 export type ProductEventInput = {
   eventName: ProductEventName;
@@ -58,11 +64,12 @@ type ProfileRow = { study_level: StudyLevel | null; subject: string | null; dism
 type EventRow = { event_name: ProductEventName };
 
 const EVENT_SET = new Set<string>(PRODUCT_EVENT_NAMES);
+const SERVER_ONLY_EVENT_SET = new Set<string>(["subscription_activated", "subscription_canceled"]);
 const SOURCE_SET = new Set<string>(["manual", "pdf", "ocr", "lecture", "sample"]);
 const MODE_SET = new Set<string>(["flashcards", "quiz", "lecture-notes", "transcription"]);
 const LEVEL_SET = new Set<string>(["school", "university", "competitive-exam", "certification", "other"]);
 const PLAN_SET = new Set<string>(["guest", "free", "pro"]);
-const CONTEXT_SET = new Set<string>(["generation_limit", "tutor_limit", "transcription_limit", "adaptive_limit", "plans_page", "dashboard"]);
+const CONTEXT_SET = new Set<string>(["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard"]);
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new StudyPersistenceError("The onboarding request is invalid.", 400);
@@ -73,7 +80,7 @@ export function parseProductEventInput(value: unknown): ProductEventInput {
   const row = objectValue(value);
   const allowed = new Set(["eventName", "sourceType", "studyMode", "plan", "eventContext"]);
   if (Object.keys(row).some((key) => !allowed.has(key))) throw new StudyPersistenceError("Product events accept safe metadata only.", 400);
-  if (typeof row.eventName !== "string" || !EVENT_SET.has(row.eventName)) throw new StudyPersistenceError("Product event is invalid.", 400);
+  if (typeof row.eventName !== "string" || !EVENT_SET.has(row.eventName) || SERVER_ONLY_EVENT_SET.has(row.eventName)) throw new StudyPersistenceError("Product event is invalid.", 400);
   if (row.sourceType !== undefined && row.sourceType !== null && (typeof row.sourceType !== "string" || !SOURCE_SET.has(row.sourceType))) throw new StudyPersistenceError("Product event source is invalid.", 400);
   if (row.studyMode !== undefined && row.studyMode !== null && (typeof row.studyMode !== "string" || !MODE_SET.has(row.studyMode))) throw new StudyPersistenceError("Product event study mode is invalid.", 400);
   if (row.plan !== undefined && row.plan !== null && (typeof row.plan !== "string" || !PLAN_SET.has(row.plan))) throw new StudyPersistenceError("Product event plan is invalid.", 400);

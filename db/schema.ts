@@ -723,10 +723,13 @@ export const lectureChatUsageEvents = sqliteTable("lecture_chat_usage_events", {
 export const subscriptions = sqliteTable("subscriptions", {
   userId: text("user_id").primaryKey(),
   plan: text("plan", { enum: ["free", "pro"] }).notNull().default("free"),
-  status: text("status", { enum: ["active", "trialing", "past_due", "canceled"] }).notNull().default("active"),
+  status: text("status", { enum: ["active", "trialing", "past_due", "canceled", "incomplete", "expired"] }).notNull().default("active"),
   provider: text("provider"),
   providerCustomerId: text("provider_customer_id"),
   providerSubscriptionId: text("provider_subscription_id"),
+  priceId: text("price_id"),
+  billingInterval: text("billing_interval", { enum: ["monthly", "yearly"] }),
+  cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull().default(false),
   currentPeriodStart: integer("current_period_start"),
   currentPeriodEnd: integer("current_period_end"),
   createdAt: integer("created_at").notNull(),
@@ -735,6 +738,38 @@ export const subscriptions = sqliteTable("subscriptions", {
   uniqueIndex("subscriptions_provider_customer_unique").on(table.provider, table.providerCustomerId),
   uniqueIndex("subscriptions_provider_subscription_unique").on(table.provider, table.providerSubscriptionId),
   index("subscriptions_plan_status_idx").on(table.plan, table.status),
+]);
+
+export const billingCheckoutRequests = sqliteTable("billing_checkout_requests", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  clientRequestId: text("client_request_id").notNull(),
+  provider: text("provider").notNull(),
+  providerSessionId: text("provider_session_id"),
+  billingInterval: text("billing_interval", { enum: ["monthly", "yearly"] }).notNull(),
+  source: text("source").notNull(),
+  returnPath: text("return_path").notNull(),
+  status: text("status", { enum: ["creating", "open", "completed", "expired"] }).notNull(),
+  checkoutUrl: text("checkout_url"),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("billing_checkout_user_client_unique").on(table.userId, table.clientRequestId),
+  uniqueIndex("billing_checkout_provider_session_unique").on(table.provider, table.providerSessionId),
+  index("billing_checkout_user_created_idx").on(table.userId, table.createdAt),
+]);
+
+export const billingWebhookEvents = sqliteTable("billing_webhook_events", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  providerEventId: text("provider_event_id").notNull(),
+  eventType: text("event_type").notNull(),
+  userId: text("user_id"),
+  status: text("status", { enum: ["processed", "ignored"] }).notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("billing_webhook_provider_event_unique").on(table.provider, table.providerEventId),
+  index("billing_webhook_user_created_idx").on(table.userId, table.createdAt),
 ]);
 
 export const onboardingProfiles = sqliteTable("onboarding_profiles", {
@@ -766,11 +801,17 @@ export const productEvents = sqliteTable("product_events", {
     "limit_reached",
     "upgrade_cta_clicked",
     "plan_comparison_viewed",
+    "pricing_viewed",
+    "upgrade_clicked",
+    "checkout_started",
+    "checkout_returned",
+    "subscription_activated",
+    "subscription_canceled",
   ] }).notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture", "sample"] }),
   studyMode: text("study_mode", { enum: ["flashcards", "quiz", "lecture-notes", "transcription"] }),
   plan: text("plan", { enum: ["guest", "free", "pro"] }),
-  eventContext: text("event_context", { enum: ["generation_limit", "tutor_limit", "transcription_limit", "adaptive_limit", "plans_page", "dashboard"] }),
+  eventContext: text("event_context", { enum: ["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard"] }),
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   uniqueIndex("product_events_actor_name_unique").on(table.actorKey, table.eventName),

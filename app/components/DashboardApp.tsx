@@ -183,7 +183,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
             {planOverview && <section className="dashboard-usage-card" aria-labelledby="dashboard-usage-heading">
               <div><span className={`account-plan-badge ${planOverview.plan.type}`}>{planOverview.plan.label}</span><h2 id="dashboard-usage-heading">Your plan &amp; usage</h2><p>Saved materials and reviews stay available even when an AI allowance is reached.</p></div>
               <div className="dashboard-usage-values"><span><b>{planOverview.usage.ai.remaining}</b> AI generations left today</span><span><b>{planOverview.usage.tutor.remaining}</b> Ask Buddy replies left today</span><span><b>{Math.floor(planOverview.usage.transcription.monthlyRemainingSeconds / 60)}</b> transcription min left this month</span></div>
-              <Link className="secondary-button link-button" href="/plans">View Plans</Link>
+              <Link className="secondary-button link-button" href="/pricing?source=account_page&returnTo=%2Fdashboard">{planOverview.plan.type === "pro" ? "Plan & Billing" : "Upgrade to Pro"}</Link>
             </section>}
             <section className="daily-review-card dashboard-plan-card" aria-labelledby="dashboard-plan-heading">
               <div className="daily-review-icon" aria-hidden="true">✦</div>
