@@ -10,11 +10,19 @@ import { filterAndSortStudySets, type StudySetSort, type StudySetSourceFilter } 
 import { AppHeader } from "./AppHeader";
 import { FirstTimeDashboard } from "./FirstTimeDashboard";
 import { StudySetActions } from "./StudySetActions";
-import type { PlanOverview } from "../services/planPersistence";
-import { loadPlanOverview } from "../services/planClient";
+import type { NextStudyAction } from "../services/retentionTypes";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Props = { user: ChatGPTUser; signInPath: string; signOutPath: string };
 const SESSION_KEY = "buddy-ai:auth-redirect-study-session";
+
+function retentionEvent(action: NextStudyAction) {
+  if (action.type === "flashcard_review" || action.type === "maintenance_review") return "daily_review_started" as const;
+  if (action.type === "weak_topic") return "weak_topic_review_started" as const;
+  if (action.type === "mistake_review") return "mistake_review_started" as const;
+  if (action.type === "unfinished_study") return "continue_studying_clicked" as const;
+  return "start_studying_clicked" as const;
+}
 
 function friendlyDate(value: string) {
   const date = new Date(value);
@@ -74,7 +82,8 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   const [sort, setSort] = useState<StudySetSort>("updated");
   const [notice, setNotice] = useState("");
   const [onboarding, setOnboarding] = useState<OnboardingSummary | null>(null);
-  const [planOverview, setPlanOverview] = useState<PlanOverview | null>(null);
+  const [doneForToday, setDoneForToday] = useState(false);
+  const [continuationLater, setContinuationLater] = useState(false);
 
   const load = useCallback(() => {
     setError("");
@@ -113,10 +122,15 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
   }, [load]);
 
   useEffect(() => {
-    if (!data || onboarding?.isFirstTime) return;
-    let active = true;
-    void loadPlanOverview().then((value) => { if (active) setPlanOverview(value); }).catch(() => undefined);
-    return () => { active = false; };
+    if (!data?.retention || onboarding?.isFirstTime) return;
+    const key = `buddy-ai:done-for-today:${data.retention.localDate}`;
+    const timer = window.setTimeout(() => {
+      setDoneForToday(window.sessionStorage.getItem(key) === "1");
+      setContinuationLater(window.sessionStorage.getItem(`${key}:continuation`) === "1");
+    }, 0);
+    trackProductEvent("today_viewed", { plan: data.planOverview?.plan.type || "free", eventContext: "today_dashboard" });
+    if (data.retention.returning.state === "inactive" || data.retention.returning.state === "long_inactive") trackProductEvent("returning_user_opened", { plan: data.planOverview?.plan.type || "free", eventContext: data.retention.returnReason });
+    return () => window.clearTimeout(timer);
   }, [data, onboarding?.isFirstTime]);
 
   const libraryItems = useMemo(() => data ? [...data.studySets, ...data.lectures] : [], [data]);
@@ -159,19 +173,32 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     setData(await loadDashboardRequest());
   }
 
+  function markDoneForToday() {
+    if (!data?.retention) return;
+    window.sessionStorage.setItem(`buddy-ai:done-for-today:${data.retention.localDate}`, "1");
+    setDoneForToday(true);
+    trackProductEvent("done_for_today", { plan: data.planOverview?.plan.type || "free", eventContext: data.retention.today.caughtUp ? "caught_up" : data.retention.returnReason });
+  }
+
+  function resumeToday() {
+    if (!data?.retention) return;
+    window.sessionStorage.removeItem(`buddy-ai:done-for-today:${data.retention.localDate}`);
+    setDoneForToday(false);
+  }
+
+  function postponeContinuation() {
+    if (!data?.retention) return;
+    window.sessionStorage.setItem(`buddy-ai:done-for-today:${data.retention.localDate}:continuation`, "1");
+    setContinuationLater(true);
+  }
+
   return (
     <main className="app-shell dashboard-shell">
       <AppHeader user={user} signInPath={signInPath} signOutPath={signOutPath} active="dashboard" />
       <section className="dashboard-page">
-        {onboarding?.isFirstTime ? <FirstTimeDashboard user={user} onboarding={onboarding} hasSession={hasSession} onDismiss={dismissOnboarding} onSavePreferences={savePreferences} /> : <header className="dashboard-welcome">
-          <div><span className="step-label">Your study space</span><h1>Welcome back, {firstName(user)}.</h1><p>Pick up where you left off or turn something new into a study set.</p></div>
-          <div className="welcome-actions">
-            {hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}
-            <Link className="primary-button link-button" href="/?new=1">＋ New Study</Link>
-            <Link className="secondary-button link-button" href="/lecture/new">● Record Lecture</Link>
-            <Link className="secondary-button link-button" href="/study-plan">Study Plan</Link>
-            <Link className="secondary-button link-button" href="/adaptive">Adaptive Practice</Link>
-          </div>
+        {onboarding?.isFirstTime ? <FirstTimeDashboard user={user} onboarding={onboarding} hasSession={hasSession} onDismiss={dismissOnboarding} onSavePreferences={savePreferences} /> : <header className="dashboard-welcome returning-welcome">
+          <div><span className="step-label">Your study space</span><h1>Welcome back, {firstName(user)}.</h1><p>{data?.retention?.returning.message || "Here’s the most useful next step for today."}</p></div>
+          <div className="welcome-actions">{hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}<Link className="secondary-button link-button" href="/?new=1">＋ New Study</Link></div>
         </header>}
         {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
 
@@ -180,30 +207,22 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
 
         {data && !onboarding?.isFirstTime && (
           <>
-            {planOverview && <section className="dashboard-usage-card" aria-labelledby="dashboard-usage-heading">
-              <div><span className={`account-plan-badge ${planOverview.plan.type}`}>{planOverview.plan.label}</span><h2 id="dashboard-usage-heading">Your plan &amp; usage</h2><p>Saved materials and reviews stay available even when an AI allowance is reached.</p></div>
-              <div className="dashboard-usage-values"><span><b>{planOverview.usage.ai.remaining}</b> AI generations left today</span><span><b>{planOverview.usage.tutor.remaining}</b> Ask Buddy replies left today</span><span><b>{Math.floor(planOverview.usage.transcription.monthlyRemainingSeconds / 60)}</b> transcription min left this month</span></div>
-              <Link className="secondary-button link-button" href="/pricing?source=account_page&returnTo=%2Fdashboard">{planOverview.plan.type === "pro" ? "Plan & Billing" : "Upgrade to Pro"}</Link>
-            </section>}
-            <section className="daily-review-card dashboard-plan-card" aria-labelledby="dashboard-plan-heading">
-              <div className="daily-review-icon" aria-hidden="true">✦</div>
-              <div className="daily-review-copy"><span className="step-label">Personalized schedule</span><h2 id="dashboard-plan-heading">Today’s Study Plan</h2>{data.todayPlan ? <p><b>{data.todayPlan.totalTasks ? `${data.todayPlan.completedTasks} of ${data.todayPlan.totalTasks} tasks complete` : "Today is clear"}</b><span>{data.todayPlan.plannedMinutes} planned minutes · {data.todayPlan.title}</span></p> : <p><b>Turn your progress into a daily plan.</b><span>Buddy prioritizes due cards and weaker topics within your available time.</span></p>}</div>
-              <Link className="primary-button link-button" href={data.todayPlan?.nextTask?.actionHref || "/study-plan"}>{data.todayPlan?.nextTask?.actionHref ? "Start Studying" : data.todayPlan ? "View Plan" : "Create Study Plan"} <span>→</span></Link>
-            </section>
-            <section className="daily-review-card" aria-labelledby="daily-review-heading">
-              <div className="daily-review-icon" aria-hidden="true">↻</div>
-              <div className="daily-review-copy">
-                <span className="step-label">Daily practice</span>
-                <h2 id="daily-review-heading">Today’s Review</h2>
-                {data.review.sessionCardCount > 0 ? <p><b>{data.review.sessionCardCount} cards ready</b><span>{data.review.dueCount} due · {data.review.newAvailableCount} new{data.review.remainingDueCount > 0 ? ` · ${data.review.remainingDueCount} more due` : ""}</span></p> : <p><b>You’re caught up for today.</b><span>{data.review.reviewedToday ? `${data.review.reviewedToday} reviewed today` : "New and due cards will appear here."}</span></p>}
+            {data.retention && <section className={`today-hub ${doneForToday ? "paused" : ""}`} aria-labelledby="today-heading">
+              <header className="today-hub-heading"><div><span className="step-label">Today</span><h2 id="today-heading">{doneForToday ? "Done for today" : data.retention.today.caughtUp ? "You’re caught up for today." : "Your best next study action"}</h2><p>{data.retention.today.plannedMinutes ? `${data.retention.today.plannedMinutes} min planned` : "A focused daily study loop from your saved work"}</p></div>{data.retention.exam && <div className={`today-exam ${data.retention.exam.passed ? "passed" : ""}`}><small>{data.retention.exam.title}</small><b>{data.retention.exam.passed ? "Exam date passed" : data.retention.exam.daysUntilExam === 0 ? "Exam today" : `${data.retention.exam.daysUntilExam} days away`}</b></div>}</header>
+              {!doneForToday && data.retention.nextAction ? <div className="today-primary-action"><div><span className="today-action-type">{data.retention.returnReason.replaceAll("_", " ")}</span><h3>{data.retention.nextAction.title}</h3><p>{data.retention.nextAction.detail}</p>{data.retention.nextAction.estimatedMinutes && <small>About {data.retention.nextAction.estimatedMinutes} min</small>}</div><Link className="primary-button link-button" href={data.retention.nextAction.destination} onClick={() => trackProductEvent(retentionEvent(data.retention!.nextAction!), { plan: data.planOverview?.plan.type || "free", eventContext: data.retention!.nextAction!.returnReason })}>{data.retention.nextAction.label} <span>→</span></Link></div> : <div className="today-caught-up"><span aria-hidden="true">✓</span><div><b>{doneForToday ? "Your study queue is paused on this device." : "Important work is complete."}</b><p>{doneForToday ? "Nothing was deleted. Resume whenever you want." : "Buddy won’t invent extra work just to keep you here."}</p></div>{doneForToday ? <button className="secondary-button" type="button" onClick={resumeToday}>Resume Today</button> : <Link className="secondary-button link-button" href="/?new=1">Study Something Else</Link>}</div>}
+              <div className="today-signals" aria-label="Today's study summary">
+                {data.retention.today.dueCards > 0 && <span><b>{data.retention.today.dueCards}</b> cards due</span>}
+                {data.retention.today.totalTasks > 0 && <span><b>{Math.max(0, data.retention.today.totalTasks - data.retention.today.completedTasks)}</b> plan tasks remaining</span>}
+                {data.retention.today.repeatedMistakes > 0 && <span aria-label="Mistakes to Fix"><b>{data.retention.today.repeatedMistakes}</b> repeated mistakes</span>}
+                {data.retention.today.weakTopics > 0 && <span><b>{data.retention.today.weakTopics}</b> topics need review</span>}
+                {!data.retention.today.dueCards && !data.retention.today.totalTasks && !data.retention.today.repeatedMistakes && !data.retention.today.weakTopics && <span><b>✓</b> No priority backlog</span>}
               </div>
-              {data.review.sessionCardCount > 0 ? <Link className="primary-button link-button" href="/review">Start Review <span>→</span></Link> : <span className="daily-review-done">✓ Done for now</span>}
-            </section>
-            <section className="mistakes-dashboard-card" aria-labelledby="mistakes-dashboard-heading">
-              <div><span className="step-label">Smart Review</span><h2 id="mistakes-dashboard-heading">Mistakes to Fix</h2><p>{data.mistakes?.unresolved ? <><b>{data.mistakes.unresolved} unresolved</b> · {data.mistakes.repeated} repeated concept{data.mistakes.repeated === 1 ? "" : "s"}</> : "No unresolved mistakes yet. Buddy will add them automatically as you practice."}</p></div>
-              {data.mistakes?.top.length ? <ul>{data.mistakes.top.map((item) => <li key={item.id}><span><b>{item.topicTitle}</b><small>{item.prompt}</small></span>{item.mistakeCount > 1 && <em>{item.mistakeCount}×</em>}</li>)}</ul> : <span className="mistake-positive">✓ Keep going</span>}
-              <Link className="primary-button link-button" href="/mistakes">{data.mistakes?.unresolved ? "Fix My Mistakes" : "Open Notebook"} <span>→</span></Link>
-            </section>
+              {data.retention.today.totalTasks > 0 && <div className="today-plan-progress"><div><b>Today’s Study Plan</b><span>{data.retention.today.completedTasks} of {data.retention.today.totalTasks} tasks complete</span></div><progress max={data.retention.today.totalTasks} value={data.retention.today.completedTasks}>{data.retention.today.completedTasks} of {data.retention.today.totalTasks}</progress><ul>{data.retention.today.tasks.slice(0, 4).map((task) => <li key={task.id} className={task.status}><span aria-label={task.status === "completed" ? "Completed" : task.status === "pending" ? "Pending" : task.status}>{task.status === "completed" ? "✓" : task.status === "pending" ? "○" : "—"}</span><b>{task.title}</b><small>{task.estimatedMinutes} min</small></li>)}</ul><Link className="text-link" href="/study-plan">View full plan</Link></div>}
+              {data.retention.today.actualActivityCount > 0 && <div className="today-activity"><b>Actual activity today</b><span>{data.retention.today.reviewedCards > 0 ? `${data.retention.today.reviewedCards} cards reviewed` : ""}{data.retention.today.quizzesCompleted > 0 ? ` · ${data.retention.today.quizzesCompleted} quiz completed` : ""}{data.retention.today.adaptiveSessionsCompleted > 0 ? ` · ${data.retention.today.adaptiveSessionsCompleted} adaptive session` : ""}{data.retention.today.mistakesReviewed > 0 ? ` · ${data.retention.today.mistakesReviewed} mistakes reviewed` : ""}</span></div>}
+              {!doneForToday && <button className="today-done-button" type="button" onClick={markDoneForToday}>Done for Today</button>}
+            </section>}
+
+            {data.retention?.continuation && data.retention.continuation.destination !== data.retention.nextAction?.destination && !continuationLater && <section className="continue-study-card" aria-labelledby="continue-study-heading"><div><span className="step-label">Continue Studying</span><h2 id="continue-study-heading">{data.retention.continuation.title}</h2><p>{data.retention.continuation.detail}</p></div><div><Link className="secondary-button link-button" href={data.retention.continuation.destination} onClick={() => trackProductEvent("continue_studying_clicked", { plan: data.planOverview?.plan.type || "free", eventContext: "unfinished_study" })}>{data.retention.continuation.label}</Link><button className="text-button" type="button" onClick={postponeContinuation}>Later</button></div></section>}
             <div className="progress-summary" aria-label="Study progress">
               <article><small>Study sets</small><b>{data.progress.totalStudySets}</b></article>
               <article><small>Lectures</small><b>{data.progress.totalLectures}</b></article>
@@ -215,6 +234,12 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
             {data.learningInsights && <section className="dashboard-insights" aria-labelledby="dashboard-insights-heading">
               <div className="dashboard-insights-heading"><div><span className="step-label">Learning analytics</span><h2 id="dashboard-insights-heading">Learning Insights</h2><p>{data.learningInsights.overview.needsReview} topics need review · {data.learningInsights.overview.developing} developing · {data.learningInsights.overview.strong} strong</p></div><div className="welcome-actions"><Link className="secondary-button link-button" href="/study-plan">Create Study Plan</Link><Link className="primary-button link-button" href="/adaptive">Practice Weak Topics <span>→</span></Link><Link className="secondary-button link-button" href="/progress">View Insights</Link></div></div>
               {data.learningInsights.weakTopics.length ? <div className="dashboard-insight-topics">{data.learningInsights.weakTopics.map((topic) => <Link key={topic.key} href="/progress"><span><b>{topic.title}</b><small>{topic.explanation}</small></span><strong>{topic.score ?? "—"}</strong></Link>)}</div> : <p className="dashboard-insights-empty">{data.learningInsights.overview.topicsStudied ? "Nothing needs focused review right now. Keep practicing to strengthen the evidence." : "Complete a quiz or review flashcards to start seeing topic-level insights."}</p>}
+            </section>}
+
+            {data.planOverview && <section className="dashboard-usage-card retention-usage" aria-labelledby="dashboard-usage-heading">
+              <div><span className={`account-plan-badge ${data.planOverview.plan.type}`}>{data.planOverview.plan.label}</span><h2 id="dashboard-usage-heading">Plan &amp; usage</h2><p>Today’s core reviews and saved study material remain available when an AI allowance is reached.</p></div>
+              <div className="dashboard-usage-values"><span><b>{data.planOverview.usage.ai.remaining}</b> AI generations left</span><span><b>{data.planOverview.usage.tutor.remaining}</b> Ask Buddy replies left</span><span><b>{Math.floor(data.planOverview.usage.transcription.monthlyRemainingSeconds / 60)}</b> transcription min left</span></div>
+              <Link className="secondary-button link-button" href="/pricing?source=account_page&returnTo=%2Fdashboard">{data.planOverview.plan.type === "pro" ? "Plan & Billing" : "View Plans"}</Link>
             </section>}
 
             {libraryItems.length === 0 ? (

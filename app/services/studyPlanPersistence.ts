@@ -214,8 +214,25 @@ export async function rebalanceStudyPlan(db: D1DatabaseLike, userId: string, tod
 export async function getTodayStudyPlanSummary(db: D1DatabaseLike, userId: string, today: string): Promise<StudyPlanTodaySummary | null> {
   localDate(today, "Today's date");
   const plan = await activePlan(db, userId); if (!plan) return null;
-  const rows = await db.prepare("SELECT t.* FROM study_plan_tasks t INNER JOIN study_plan_days d ON d.id = t.plan_day_id WHERE t.plan_id = ? AND t.user_id = ? AND d.plan_date = ? ORDER BY t.priority DESC, t.created_at ASC").bind(plan.id, userId, today).all<TaskRow>();
-  const tasks = rows.results.map(mapTask); const available = tasks.filter((task) => task.status !== "unavailable");
+  const [rows, staleDays] = await Promise.all([
+    db.prepare("SELECT t.* FROM study_plan_tasks t INNER JOIN study_plan_days d ON d.id = t.plan_day_id WHERE t.plan_id = ? AND t.user_id = ? AND d.plan_date = ? ORDER BY t.priority DESC, t.created_at ASC").bind(plan.id, userId, today).all<TaskRow>(),
+    db.prepare("SELECT COUNT(*) count FROM study_plan_days WHERE plan_id=? AND user_id=? AND plan_date<? AND status IN ('upcoming','in_progress','missed')").bind(plan.id, userId, today).first<{ count: number }>(),
+  ]);
+  const tasks = rows.results.map(mapTask); const available = tasks.filter((task) => task.status !== "unavailable" && task.status !== "skipped");
   const next = tasks.find((task) => task.status === "pending") || null;
-  return { planId: plan.id, title: plan.title, completedTasks: tasks.filter((task) => task.status === "completed").length, totalTasks: available.length, plannedMinutes: available.reduce((sum, task) => sum + task.estimatedMinutes, 0), nextTask: next ? { id: next.id, title: next.title, type: next.type, actionHref: next.actionHref, actionLabel: next.actionLabel } : null };
+  const examDistance = plan.exam_date ? planDaysBetween(today, plan.exam_date) : null;
+  return {
+    planId: plan.id,
+    title: plan.title,
+    mode: plan.mode,
+    examDate: plan.exam_date,
+    daysUntilExam: examDistance === null ? null : Math.max(0, examDistance),
+    examPassed: examDistance !== null && examDistance < 0,
+    needsRebalance: Number(staleDays?.count || 0) > 0,
+    completedTasks: available.filter((task) => task.status === "completed").length,
+    totalTasks: available.length,
+    plannedMinutes: available.reduce((sum, task) => sum + task.estimatedMinutes, 0),
+    nextTask: next ? { id: next.id, title: next.title, type: next.type, estimatedMinutes: next.estimatedMinutes, actionHref: next.actionHref, actionLabel: next.actionLabel } : null,
+    tasks: available.slice(0, 6).map((task) => ({ id: task.id, title: task.title, type: task.type, status: task.status, estimatedMinutes: task.estimatedMinutes, actionHref: task.actionHref })),
+  };
 }

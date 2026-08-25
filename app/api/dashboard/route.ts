@@ -4,6 +4,9 @@ import { getDashboardLectures } from "../../services/lecturePersistence";
 import { getLearningInsightsSummary } from "../../services/learningAnalytics";
 import { getTodayStudyPlanSummary } from "../../services/studyPlanPersistence";
 import { getMistakeDashboardSummary } from "../../services/mistakePersistence";
+import { actorForUser, resolveAuthenticatedPlan } from "../../services/usagePersistence";
+import { getPlanOverview } from "../../services/planPersistence";
+import { getRetentionDashboard, retentionLocalDate } from "../../services/retentionPersistence";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -11,16 +14,21 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const { db, user } = await authenticatedPersistenceContext();
+    const now = Date.now();
     const timezoneOffset = Number(new URL(request.url).searchParams.get("timezoneOffset") ?? 0);
-    const today = new Date(Date.now() - timezoneOffset * 60_000).toISOString().slice(0, 10);
-    const [data, lectures, learningInsights, todayPlan, mistakes] = await Promise.all([
+    const today = retentionLocalDate(now, timezoneOffset);
+    const [data, lectures, learningInsights, todayPlan, mistakes, planType] = await Promise.all([
       getDashboardSummary(db, user.userId, 100, 5, timezoneOffset),
       getDashboardLectures(db, user.userId, 100),
-      getLearningInsightsSummary(db, user.userId),
+      getLearningInsightsSummary(db, user.userId, now),
       getTodayStudyPlanSummary(db, user.userId, today),
-      getMistakeDashboardSummary(db, user.userId),
+      getMistakeDashboardSummary(db, user.userId, now),
+      resolveAuthenticatedPlan(db, user.userId, now),
     ]);
-    return Response.json({ ...data, lectures, learningInsights, todayPlan, mistakes, progress: { ...data.progress, totalLectures: lectures.length } });
+    const planOverview = await getPlanOverview(db, actorForUser(user.userId, planType), now);
+    const merged = { ...data, lectures, learningInsights, todayPlan, mistakes, planOverview, progress: { ...data.progress, totalLectures: lectures.length } };
+    const retention = await getRetentionDashboard(db, user.userId, { dashboard: merged, lectures, learningInsights, todayPlan, mistakes, planOverview }, timezoneOffset, now);
+    return Response.json({ ...merged, retention });
   } catch (error) {
     return persistenceErrorResponse(error, "We couldn't load your dashboard.");
   }

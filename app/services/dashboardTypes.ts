@@ -1,6 +1,8 @@
 import type { Flashcard, FlashcardReviewState, GenerationSettings, PdfExtractionMethod, QuizQuestion, StudySetSource } from "../types";
 import type { LearningInsightsSummary } from "./learningAnalyticsTypes";
 import type { StudyPlanTodaySummary } from "./studyPlanTypes";
+import type { PlanOverview } from "./planPersistence";
+import type { RetentionDashboard } from "./retentionTypes";
 
 export type DashboardStudySet = {
   id: string;
@@ -64,6 +66,8 @@ export type DashboardData = {
   learningInsights?: LearningInsightsSummary;
   todayPlan?: StudyPlanTodaySummary | null;
   mistakes?: { unresolved: number; repeated: number; top: Array<{ id: string; topicTitle: string; prompt: string; mistakeCount: number }> };
+  planOverview?: PlanOverview;
+  retention?: RetentionDashboard;
 };
 
 export type ReviewFlashcard = Flashcard & {

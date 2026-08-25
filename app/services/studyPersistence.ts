@@ -742,7 +742,7 @@ async function reviewCountsForScope(db: D1DatabaseLike, userId: string, studySet
   `).bind(...values).first<{ due_count: number; new_count: number }>();
 }
 
-export async function getReviewSession(db: D1DatabaseLike, userId: string, studySetId: string | null, timezoneOffsetMinutes = 0, now = Date.now()): Promise<ReviewSession> {
+export async function getReviewSession(db: D1DatabaseLike, userId: string, studySetId: string | null, timezoneOffsetMinutes = 0, now = Date.now(), sessionLimit = REVIEW_SESSION_LIMIT): Promise<ReviewSession> {
   if (studySetId) {
     if (!ID_PATTERN.test(studySetId)) throw new StudyPersistenceError("Study set not found.", 404);
     await ownedStudySet(db, userId, studySetId);
@@ -750,7 +750,8 @@ export async function getReviewSession(db: D1DatabaseLike, userId: string, study
   const setFilter = studySetId ? " AND f.study_set_id = ?" : "";
   const scheduledValues: unknown[] = [userId, userId, now];
   if (studySetId) scheduledValues.push(studySetId);
-  scheduledValues.push(REVIEW_SESSION_LIMIT);
+  const safeSessionLimit = Number.isInteger(sessionLimit) ? Math.max(1, Math.min(REVIEW_SESSION_LIMIT, sessionLimit)) : REVIEW_SESSION_LIMIT;
+  scheduledValues.push(safeSessionLimit);
   const scheduled = await db.prepare(`
     SELECT rs.*, f.study_set_id, s.title AS study_set_title, f.question, f.answer, f.position
     FROM flashcard_review_states rs
@@ -761,7 +762,7 @@ export async function getReviewSession(db: D1DatabaseLike, userId: string, study
     LIMIT ?
   `).bind(...scheduledValues).all<ReviewCardRow>();
 
-  const newLimit = Math.min(DAILY_NEW_CARD_LIMIT, Math.max(0, REVIEW_SESSION_LIMIT - scheduled.results.length));
+  const newLimit = Math.min(DAILY_NEW_CARD_LIMIT, Math.max(0, safeSessionLimit - scheduled.results.length));
   let newCards: ReviewCardRow[] = [];
   if (newLimit > 0) {
     const newValues: unknown[] = [userId, userId];
@@ -801,6 +802,8 @@ export async function getReviewSession(db: D1DatabaseLike, userId: string, study
     summary: {
       ...availability,
       sessionCardCount: cards.length,
+      newAvailableCount: newCards.length,
+      remainingDueCount: Math.max(Number(counts?.due_count ?? 0) - scheduled.results.length, 0),
       reviewedToday: Number(reviewedToday?.count ?? 0),
       studySetId,
     },

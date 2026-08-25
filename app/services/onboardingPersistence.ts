@@ -23,13 +23,22 @@ export const PRODUCT_EVENT_NAMES = [
   "checkout_returned",
   "subscription_activated",
   "subscription_canceled",
+  "today_viewed",
+  "start_studying_clicked",
+  "daily_review_started",
+  "daily_review_completed",
+  "continue_studying_clicked",
+  "weak_topic_review_started",
+  "mistake_review_started",
+  "done_for_today",
+  "returning_user_opened",
 ] as const;
 
 export type ProductEventName = typeof PRODUCT_EVENT_NAMES[number];
 export type OnboardingSourceType = "manual" | "pdf" | "ocr" | "lecture" | "sample";
 export type OnboardingStudyMode = "flashcards" | "quiz" | "lecture-notes" | "transcription";
 export type StudyLevel = "school" | "university" | "competitive-exam" | "certification" | "other";
-export type ProductEventContext = "generation_limit" | "tutor_limit" | "transcription_limit" | "lecture_limit" | "pdf_limit" | "adaptive_limit" | "plans_page" | "pricing_page" | "account_page" | "checkout_return" | "billing_portal" | "dashboard";
+export type ProductEventContext = "generation_limit" | "tutor_limit" | "transcription_limit" | "lecture_limit" | "pdf_limit" | "adaptive_limit" | "plans_page" | "pricing_page" | "account_page" | "checkout_return" | "billing_portal" | "dashboard" | "today_dashboard" | "due_reviews" | "study_plan" | "weak_topic" | "mistakes" | "unfinished_study" | "exam_preparation" | "caught_up" | "none";
 
 export type ProductEventInput = {
   eventName: ProductEventName;
@@ -69,7 +78,7 @@ const SOURCE_SET = new Set<string>(["manual", "pdf", "ocr", "lecture", "sample"]
 const MODE_SET = new Set<string>(["flashcards", "quiz", "lecture-notes", "transcription"]);
 const LEVEL_SET = new Set<string>(["school", "university", "competitive-exam", "certification", "other"]);
 const PLAN_SET = new Set<string>(["guest", "free", "pro"]);
-const CONTEXT_SET = new Set<string>(["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard"]);
+const CONTEXT_SET = new Set<string>(["generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "plans_page", "pricing_page", "account_page", "checkout_return", "billing_portal", "dashboard", "today_dashboard", "due_reviews", "study_plan", "weak_topic", "mistakes", "unfinished_study", "exam_preparation", "caught_up", "none"]);
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new StudyPersistenceError("The onboarding request is invalid.", 400);

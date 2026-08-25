@@ -63,9 +63,10 @@ export async function saveOnboardingPreferencesRequest(payload: { studyLevel: St
   }));
 }
 
-export async function loadReviewSessionRequest(studySetId: string | null) {
+export async function loadReviewSessionRequest(studySetId: string | null, sessionLimit = 50) {
   const query = new URLSearchParams({ timezoneOffset: String(new Date().getTimezoneOffset()) });
   if (studySetId) query.set("studySetId", studySetId);
+  query.set("limit", String(Math.max(1, Math.min(50, Math.trunc(sessionLimit)))));
   return responseJson<ReviewSession>(await fetch(`/api/reviews?${query}`, { cache: "no-store" }));
 }
 

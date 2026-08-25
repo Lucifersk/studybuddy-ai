@@ -7,10 +7,12 @@ import { loadReviewSessionRequest, PersistenceRequestError, saveFlashcardReviewR
 import type { ReviewRating } from "../types";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen, type ReviewCompletionStats } from "./FlashcardScreen";
+import { PostStudyNextAction } from "./PostStudyNextAction";
+import { trackProductEvent } from "../utils/productAnalytics";
 
-type Props = { studySetId: string | null; planTaskId?: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
+type Props = { studySetId: string | null; planTaskId?: string | null; sessionLimit?: number; user: ChatGPTUser; signInPath: string; signOutPath: string };
 
-export function ReviewApp({ studySetId, planTaskId = null, user, signInPath, signOutPath }: Props) {
+export function ReviewApp({ studySetId, planTaskId = null, sessionLimit = 50, user, signInPath, signOutPath }: Props) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -21,14 +23,14 @@ export function ReviewApp({ studySetId, planTaskId = null, user, signInPath, sig
     setError("");
     setComplete(null);
     try {
-      setSession(await loadReviewSessionRequest(studySetId));
+      setSession(await loadReviewSessionRequest(studySetId, sessionLimit));
     } catch (caught) {
       if (caught instanceof PersistenceRequestError && caught.status === 401) { window.location.assign(signInPath); return; }
       setError(caught instanceof Error ? caught.message : "We couldn't load your review cards.");
     } finally {
       setLoading(false);
     }
-  }, [signInPath, studySetId]);
+  }, [sessionLimit, signInPath, studySetId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -43,6 +45,7 @@ export function ReviewApp({ studySetId, planTaskId = null, user, signInPath, sig
 
   function finish(stats: ReviewCompletionStats) {
     setComplete(stats);
+    trackProductEvent("daily_review_completed", { eventContext: "due_reviews" });
     if (planTaskId) void updateStudyPlanTaskRequest(planTaskId, "completed").catch(() => undefined);
   }
 
@@ -67,6 +70,7 @@ export function ReviewApp({ studySetId, planTaskId = null, user, signInPath, sig
             <a className="primary-button link-button" href={planTaskId ? "/study-plan" : "/dashboard"}>{planTaskId ? "Continue Study Plan" : "Back to Dashboard"}</a>
             <button type="button" className="secondary-button" onClick={() => void load()}>Review More</button>
           </div>
+          <PostStudyNextAction completedMessage={`${complete.reviewed} cards reviewed`} />
         </section>
       )}
 

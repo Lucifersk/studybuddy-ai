@@ -91,8 +91,14 @@ export type PlannerDayDraft = { date: string; availableMinutes: number; tasks: P
 export type StudyPlanTodaySummary = {
   planId: string;
   title: string;
+  mode: StudyPlanMode;
+  examDate: string | null;
+  daysUntilExam: number | null;
+  examPassed: boolean;
+  needsRebalance: boolean;
   completedTasks: number;
   totalTasks: number;
   plannedMinutes: number;
-  nextTask: Pick<StudyPlanTask, "id" | "title" | "type" | "actionHref" | "actionLabel"> | null;
+  nextTask: Pick<StudyPlanTask, "id" | "title" | "type" | "estimatedMinutes" | "actionHref" | "actionLabel"> | null;
+  tasks: Array<Pick<StudyPlanTask, "id" | "title" | "type" | "status" | "estimatedMinutes" | "actionHref">>;
 };
