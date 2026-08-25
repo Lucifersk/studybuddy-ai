@@ -84,6 +84,9 @@ test("PDF plan pages and Adaptive sessions are enforced atomically on the server
   const db = await database();
   const guest = actorForGuest("phase4b-pdf-guest");
   await assert.rejects(reserveGenerationRequest(db, guest, { generationRequestId: "phase4b_pdf_guest", generationType: "flashcards", sourceType: "pdf", chunkCount: 1, chunkIndex: 0, pageCount: 31 }), (error) => error instanceof UsagePersistenceError && error.code === "pdf_plan_limit_reached");
+  const guestAdaptiveNow = Date.UTC(2026, 7, 8, 7);
+  await reserveAdaptiveSessionAllowance(db, guest, guestAdaptiveNow);
+  await assert.rejects(reserveAdaptiveSessionAllowance(db, guest, guestAdaptiveNow), (error) => error instanceof UsagePersistenceError && error.code === "adaptive_usage_limit_reached");
   const free = actorForUser("phase4b-adaptive", "free");
   const allowed = await reserveGenerationRequest(db, free, { generationRequestId: "phase4b_pdf_free", generationType: "quiz", sourceType: "ocr", chunkCount: 1, chunkIndex: 0, pageCount: 100 });
   assert.equal(allowed.status, "reserved");

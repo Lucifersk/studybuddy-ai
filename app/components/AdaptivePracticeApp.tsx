@@ -56,13 +56,25 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
   const [planOverview, setPlanOverview] = useState<PlanOverview | null>(null);
   const [planLimitReached, setPlanLimitReached] = useState(false);
 
-  useEffect(() => { const timer = window.setTimeout(() => { setScope(querySetup()); setGuest(parseGuestPayload()); }, 0); if (user) void loadPlanOverview().then(setPlanOverview).catch(() => undefined); return () => window.clearTimeout(timer); }, [user]);
+  useEffect(() => { const timer = window.setTimeout(() => { setScope(querySetup()); setGuest(parseGuestPayload()); }, 0); void loadPlanOverview().then(setPlanOverview).catch(() => undefined); return () => window.clearTimeout(timer); }, [user]);
   const guestBank = useMemo(() => guest ? guest.quiz.map((item, index) => guestCandidate(item, index, guest.difficulty || "medium", guest.title || "Current study set")) : [], [guest]);
 
   async function start() {
     setError(""); setFeedback(null); setSelected(null); setHintUsed(false); setReviewMistakes(false); setView("loading");
     if (!user) {
       if (!guestBank.length) { setError("Create a quiz first, then choose Adaptive Practice."); setView("setup"); return; }
+      try {
+        const allowance = await fetch("/api/usage/adaptive", { method: "POST" });
+        const body = await allowance.json().catch(() => ({})) as { usage?: PlanOverview["usage"]["adaptive"]; message?: string; error?: string; code?: string };
+        if (!allowance.ok || !body.usage) {
+          if (body.code === "adaptive_usage_limit_reached" || body.error === "adaptive_usage_limit_reached") {
+            setPlanLimitReached(true);
+            trackProductEvent("limit_reached", { plan: "guest", eventContext: "adaptive_limit" });
+          }
+          throw new Error(body.message || body.error || "Adaptive practice couldn't start.");
+        }
+        setPlanOverview((current) => current ? { ...current, usage: { ...current.usage, adaptive: body.usage! } } : current);
+      } catch (caught) { setError(caught instanceof Error ? caught.message : "Adaptive practice couldn't start."); setView("setup"); return; }
       const difficulty = startingDifficulty("insufficient_data"); const next = chooseAdaptiveQuestion(guestBank, difficulty, []);
       setGuestDifficulty(difficulty); setGuestEvents([]); setQuestion(next); setResponse({ session: { id: "guest", scopeType: "study_set", targetQuestionCount: target, answeredCount: 0, startingDifficulty: difficulty, currentDifficulty: difficulty, completed: false, planTaskId: null }, question: next }); setView("question"); return;
     }
