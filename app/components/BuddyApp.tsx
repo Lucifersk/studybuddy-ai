@@ -14,6 +14,7 @@ import { PdfChunkProcessingError, processPdfChunksSequentially } from "../utils/
 import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
 import { SAMPLE_NOTES, SAMPLE_TITLE } from "../utils/onboardingContent";
 import { trackProductEvent } from "../utils/productAnalytics";
+import type { ExperimentAssignment } from "../services/experimentTypes";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
 import { InputScreen } from "./InputScreen";
@@ -24,7 +25,7 @@ import { SaveStudySetPanel, type SaveState } from "./SaveStudySetPanel";
 
 type Screen = "input" | "loading" | "flashcards" | "quiz" | "results";
 type GenerationCache = { key: string; results: GenerationResult[] };
-type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string };
+type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string; onboardingExperiment: ExperimentAssignment<"onboarding_primary_cta"> };
 type AttemptPersistence = { state: "idle" | "saving" | "saved" | "error"; message: string };
 
 type StudySessionSnapshot = {
@@ -91,7 +92,7 @@ function parseStudySession(raw: string): StudySessionSnapshot | null {
   }
 }
 
-export function BuddyApp({ user, signInPath, signOutPath }: Props) {
+export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }: Props) {
   const [screen, setScreen] = useState<Screen>("input");
   const [inputKey, setInputKey] = useState(0);
   const [notes, setNotes] = useState("");
@@ -604,6 +605,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
           usageLoading={usageLoading}
           onUseSample={() => { sampleActive.current = true; setNotes(SAMPLE_NOTES); setStudySetTitle(SAMPLE_TITLE); setSourceType("manual"); setError(""); trackProductEvent("first_source_added", { sourceType: "sample" }); }}
           onSourceSelected={(selected) => trackProductEvent("source_selected", { sourceType: selected })}
+          onboardingExperiment={onboardingExperiment}
         />
       )}
       {screen === "loading" && <LoadingScreen mode={mode} progress={processingProgress} />}

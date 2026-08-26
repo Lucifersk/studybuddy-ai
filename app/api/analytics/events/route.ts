@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     const event = parseAnalyticsEventInput(await readJsonBody(request));
     const priorGuestId = guestCookie(request);
     if (priorGuestId && context.actor.userId) await linkGuestToUser(context.db, context.actor, priorGuestId);
-    const result = await ingestClientEvent(context.db, context.actor, event);
+    const result = await ingestClientEvent(context.db, context.actor, event, { priorGuestId });
     return usageResponse(context, result, 202);
   } catch (error) {
     return persistenceErrorResponse(error, "We couldn't record this analytics event.");

@@ -20,13 +20,17 @@ export type UsageRequestContext = {
   clearReferralCookie: boolean;
 };
 
-function readCookie(request: Request, name: string) {
-  const raw = request.headers.get("cookie") || "";
+export function readCookieHeader(raw: string, name: string) {
   for (const part of raw.split(";")) {
     const [key, ...value] = part.trim().split("=");
     if (key === name) return decodeURIComponent(value.join("="));
   }
   return null;
+}
+
+export function readBuddyGuestId(raw: string) {
+  const value = readCookieHeader(raw, GUEST_COOKIE);
+  return value && GUEST_ID_PATTERN.test(value) ? value : null;
 }
 
 export async function usageRequestContext(request: Request): Promise<UsageRequestContext> {
@@ -42,7 +46,7 @@ export async function usageRequestContext(request: Request): Promise<UsageReques
     return { db, actor: actorForUser(user.userId, await resolveAuthenticatedPlan(db, user.userId)), newGuestId: null, secureCookie, clearReferralCookie: attribution.clearCookie };
   }
 
-  const cookieId = readCookie(request, GUEST_COOKIE);
+  const cookieId = readBuddyGuestId(request.headers.get("cookie") || "");
   const guestId = cookieId && GUEST_ID_PATTERN.test(cookieId) ? cookieId : crypto.randomUUID();
   return { db, actor: actorForGuest(guestId), newGuestId: guestId === cookieId ? null : guestId, secureCookie, clearReferralCookie: false };
 }

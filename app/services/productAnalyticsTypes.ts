@@ -10,7 +10,7 @@ export const PRODUCT_ANALYTICS_EVENTS = [
   "ask_buddy_opened", "ask_buddy_message_sent", "ask_buddy_response_completed", "ask_buddy_limit_reached", "study_plan_created", "study_plan_task_started", "study_plan_task_completed", "study_plan_rebalanced",
   "pricing_viewed", "upgrade_clicked", "checkout_started", "checkout_returned", "subscription_activated", "subscription_canceled", "subscription_expired", "limit_warning_shown", "limit_reached", "upgrade_cta_clicked", "plan_comparison_viewed",
   "referral_link_copied", "referral_link_shared", "referral_visit", "referral_signup", "referral_first_value", "referral_qualified", "referral_reward_granted",
-  "reminder_eligible", "reminder_sent", "reminder_suppressed", "reminder_opened", "notification_settings_updated", "email_reminders_enabled", "email_reminders_disabled", "page_load", "app_error",
+  "reminder_eligible", "reminder_sent", "reminder_suppressed", "reminder_opened", "notification_settings_updated", "email_reminders_enabled", "email_reminders_disabled", "experiment_exposed", "page_load", "app_error",
 ] as const;
 
 export type ProductAnalyticsEventName = typeof PRODUCT_ANALYTICS_EVENTS[number];
@@ -22,6 +22,7 @@ export type AnalyticsPageName = "landing" | "dashboard" | "new_study" | "lecture
 export type AnalyticsScopeType = "lecture" | "chapter" | "study_set" | "daily" | "topic" | "general";
 export type AnalyticsErrorCategory = "provider_error" | "timeout" | "invalid_output" | "usage_limit" | "validation_error" | "pdf_error" | "ocr_error" | "transcription_error" | "db_error" | "billing_error" | "unknown";
 export type AnalyticsEventContext = "generation_limit" | "ask_buddy_limit" | "tutor_limit" | "transcription_limit" | "lecture_limit" | "pdf_limit" | "adaptive_limit" | "plans_page" | "pricing_page" | "account_page" | "checkout_return" | "billing_portal" | "dashboard" | "today_dashboard" | "due_reviews" | "study_plan" | "weak_topic" | "mistakes" | "unfinished_study" | "exam_preparation" | "caught_up" | "notification_settings" | "due_review_reminder" | "study_plan_reminder" | "exam_reminder" | "mistake_reminder" | "weak_topic_reminder" | "inactivity_reminder" | "weekly_summary" | "referral" | "none";
+export type AnalyticsExperimentSurface = "onboarding_quick_start" | "onboarding_sample" | "signup_after_value" | "dashboard_primary_action" | "pricing_value_proposition" | "limit_reached_prompt" | "lecture_ask_buddy";
 
 export type SafeAnalyticsProperties = {
   plan?: PlanType;
@@ -47,6 +48,7 @@ export type SafeAnalyticsProperties = {
   feature?: "lecture_recording" | "ask_buddy" | "spaced_repetition" | "study_plan" | "adaptive_practice" | "mistake_notebook";
   experimentId?: string;
   variant?: string;
+  experimentSurface?: AnalyticsExperimentSurface;
 };
 
 export type ProductEventMap = { [K in ProductAnalyticsEventName]: SafeAnalyticsProperties };
@@ -65,4 +67,3 @@ export type AnalyticsEventInput = {
 };
 
 export type AnalyticsActor = { actorKey: string; userId: string | null; guestId: string | null; plan: PlanType | null };
-

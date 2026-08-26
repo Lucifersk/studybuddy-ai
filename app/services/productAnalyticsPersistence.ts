@@ -2,6 +2,7 @@ import type { D1DatabaseLike } from "./studyPersistence.ts";
 import type { UsageActor } from "./usagePersistence.ts";
 import { sanitizeAnalyticsProperties } from "./productAnalyticsSchema.ts";
 import type { AnalyticsEventInput, AnalyticsSourceType, ProductAnalyticsEventName, SafeAnalyticsProperties } from "./productAnalyticsTypes.ts";
+import { experimentContextForOutcome, linkExperimentAssignments, recordExperimentExposure } from "./experimentPersistence.ts";
 
 export type AnalyticsEnvironment = "development" | "preview" | "production";
 export type AnalyticsEventSource = "client" | "server";
@@ -64,7 +65,8 @@ async function projectLegacyMilestone(db: D1DatabaseLike, event: AnalyticsCaptur
 async function insertCanonical(db: D1DatabaseLike, event: AnalyticsCapture) {
   const receivedAt = Date.now();
   const occurredAt = event.occurredAt ?? receivedAt;
-  const properties = sanitizeAnalyticsProperties(event.eventName, { ...event.properties, plan: event.actor.plan });
+  const experimentContext = event.eventName === "experiment_exposed" ? {} : await experimentContextForOutcome(db, event.actor, event.eventName, occurredAt);
+  const properties = sanitizeAnalyticsProperties(event.eventName, { ...event.properties, ...experimentContext, plan: event.actor.plan });
   const environment = analyticsEnvironment();
   const dedupeKey = event.dedupeKey ?? `${environment}:${event.eventSource}:${event.actor.actorKey}:${event.eventName}:${crypto.randomUUID()}`;
   const result = await db.prepare(`INSERT OR IGNORE INTO analytics_events
@@ -116,8 +118,13 @@ export async function trackServerEvent(db: D1DatabaseLike, actor: UsageActor, ev
   }
 }
 
-export async function ingestClientEvent(db: D1DatabaseLike, actor: UsageActor, input: AnalyticsEventInput) {
+export async function ingestClientEvent(db: D1DatabaseLike, actor: UsageActor, input: AnalyticsEventInput, options: { priorGuestId?: string | null } = {}) {
   try {
+    if (input.eventName === "experiment_exposed") {
+      const exposure = await recordExperimentExposure(db, actor, input.properties, { priorGuestId: options.priorGuestId, occurredAt: input.occurredAt });
+      if (!exposure) return { recorded: false };
+      return await d1AnalyticsProvider.capture(db, { actor, eventName: input.eventName, properties: exposure.properties, eventSource: "client", occurredAt: input.occurredAt, dedupeKey: exposure.dedupeKey });
+    }
     return await d1AnalyticsProvider.capture(db, { actor, eventName: input.eventName, properties: input.properties, eventSource: "client", occurredAt: input.occurredAt, dedupeKey: `client:${input.eventId}` });
   } catch {
     return { recorded: false };
@@ -128,7 +135,10 @@ export async function linkGuestToUser(db: D1DatabaseLike, actor: UsageActor, gue
   if (!actor.userId) return { linked: false };
   try {
     const linked = await d1AnalyticsProvider.linkIdentity(db, guestId, actor.userId, now);
-    if (linked.linked) await trackServerEvent(db, actor, "signup_completed", {}, { dedupeKey: `signup:${actor.userId}`, occurredAt: now });
+    if (linked.linked) {
+      await linkExperimentAssignments(db, guestId, actor, now);
+      await trackServerEvent(db, actor, "signup_completed", {}, { dedupeKey: `signup:${actor.userId}`, occurredAt: now });
+    }
     return linked;
   } catch {
     return { linked: false };

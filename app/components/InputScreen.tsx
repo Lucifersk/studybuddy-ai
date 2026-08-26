@@ -12,7 +12,8 @@ import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
 import { GenerationControls } from "./GenerationControls";
 import type { OnboardingSourceType } from "../services/onboardingPersistence";
 import { PLAN_LIMITS } from "../utils/planConfig";
-import { trackProductEvent } from "../utils/productAnalytics";
+import { trackExperimentExposure, trackProductEvent } from "../utils/productAnalytics";
+import type { ExperimentAssignment } from "../services/experimentTypes";
 
 type Props = {
   notes: string;
@@ -35,6 +36,7 @@ type Props = {
   usageLoading: boolean;
   onUseSample: () => void;
   onSourceSelected: (source: OnboardingSourceType) => void;
+  onboardingExperiment: ExperimentAssignment<"onboarding_primary_cta">;
 };
 
 function fileSizeBucket(bytes: number) { return bytes < 1_048_576 ? "under_1mb" as const : bytes < 5_242_880 ? "1_5mb" as const : bytes < 15_728_640 ? "5_15mb" as const : "15mb_plus" as const; }
@@ -61,6 +63,7 @@ export function InputScreen({
   usageLoading,
   onUseSample,
   onSourceSelected,
+  onboardingExperiment,
 }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const notesInput = useRef<HTMLTextAreaElement>(null);
@@ -91,6 +94,11 @@ export function InputScreen({
     if (usageSummary.limitReached) trackProductEvent("limit_reached", { plan: usageSummary.plan, eventContext: "generation_limit" });
     else if (usageSummary.nearLimit) trackProductEvent("limit_warning_shown", { plan: usageSummary.plan, eventContext: "generation_limit" });
   }, [usageSummary]);
+
+  useEffect(() => {
+    if (materialReady) return;
+    trackExperimentExposure({ experimentId: onboardingExperiment.experimentId, variant: onboardingExperiment.variant, surface: onboardingExperiment.surface, shouldExpose: onboardingExperiment.shouldExpose });
+  }, [materialReady, onboardingExperiment.experimentId, onboardingExperiment.shouldExpose, onboardingExperiment.surface, onboardingExperiment.variant]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -187,7 +195,7 @@ export function InputScreen({
   return (
     <>
       {!materialReady && <section className="quick-start" aria-labelledby="quick-start-heading">
-        <div><span className="step-label">Start here</span><h1 id="quick-start-heading">What do you want to study today?</h1><p>Choose one source. Buddy will guide you to your first useful result.</p></div>
+        <div><span className="step-label">Start here</span><h1 id="quick-start-heading">{onboardingExperiment.variant === "direct_cta" ? "Start Studying" : "What do you want to study today?"}</h1><p>Choose one source. Buddy will guide you to your first useful result.</p></div>
         <div className="quick-start-actions">
           <button type="button" onClick={() => { onSourceSelected("pdf"); fileInput.current?.click(); }}><span className="quick-icon pdf">PDF</span><b>Upload PDF</b><small>Digital or scanned</small></button>
           <button type="button" onClick={() => { onSourceSelected("manual"); notesInput.current?.focus(); document.getElementById("workspace-heading")?.scrollIntoView({ behavior: "smooth" }); }}><span className="quick-icon notes">Aa</span><b>Paste Notes</b><small>Up to 2,000 words</small></button>

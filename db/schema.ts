@@ -871,6 +871,25 @@ export const analyticsIdentityLinks = sqliteTable("analytics_identity_links", {
   index("analytics_identity_links_user_idx").on(table.userId, table.linkedAt),
 ]);
 
+export const experimentAssignments = sqliteTable("experiment_assignments", {
+  id: text("id").primaryKey(),
+  experimentId: text("experiment_id").notNull(),
+  experimentKey: text("experiment_key").notNull(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  variant: text("variant").notNull(),
+  assignedAt: integer("assigned_at").notNull(),
+  exposedAt: integer("exposed_at"),
+  surface: text("surface"),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("experiment_assignments_identity_unique").on(table.experimentId, table.actorKey),
+  index("experiment_assignments_user_idx").on(table.userId, table.experimentId),
+  index("experiment_assignments_guest_idx").on(table.guestId, table.experimentId),
+  index("experiment_assignments_exposure_idx").on(table.experimentId, table.variant, table.exposedAt),
+]);
+
 export const referralProfiles = sqliteTable("referral_profiles", {
   userId: text("user_id").primaryKey(),
   referralCode: text("referral_code").notNull(),

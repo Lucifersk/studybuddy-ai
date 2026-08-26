@@ -4,6 +4,8 @@
 
 The product analytics system answers whether students reach useful learning outcomes and return to study. It never controls billing, referral rewards, entitlements, notification delivery, saved learning state, or AI generation.
 
+Phase 4H experiments reuse this canonical store. `experiment_exposed` records only validated experiment ID, variant, enumerated surface, plan/device metadata, and time. Meaningful server-trusted outcomes receive experiment context only after a real prior exposure and only inside the experiment's declared attribution window. See `docs/experiments/README.md`; assignment is never authorization.
+
 **North Star — Weekly Active Students Completing Meaningful Study (WAS-CMS):** distinct identity-stitched students with at least one trusted `generation_completed`, `transcription_completed`, `flashcard_session_completed`, `quiz_completed`, `review_completed`, `adaptive_practice_completed`, or `smart_review_completed` event during the trailing seven UTC days. A person counts once, regardless of event count or guest-to-account transition. AI calls are deliberately not a success metric.
 
 Supporting KPIs are visitor-to-first-value activation, median and P75 time to first value, generation success rate, source-specific activation, WAU/MAU meaningful study, D1/D7/D30 meaningful-study retention, feature adoption, referral activation, reminder return, and free-to-Pro conversion.
@@ -59,6 +61,7 @@ Client tracking respects Do Not Track, Global Privacy Control, and the local opt
 | Monetization | `pricing_viewed`, `plan_comparison_viewed`, `upgrade_clicked`, `checkout_started`, `checkout_returned`, `subscription_activated`, `subscription_canceled`, `subscription_expired`, `limit_warning_shown`, `limit_reached`, `upgrade_cta_clicked` | UI intent; Stripe-backed subscription outcome |
 | Referral | `referral_link_copied`, `referral_link_shared`, `referral_visit`, `referral_signup`, `referral_first_value`, `referral_qualified`, `referral_reward_granted` | Phase 4F server audit mirrored into canonical analytics |
 | Notification return | `reminder_eligible`, `reminder_sent`, `reminder_suppressed`, `reminder_opened`, `notification_settings_updated`, `email_reminders_enabled`, `email_reminders_disabled` | Scheduler outcome and UI open/settings |
+| Experimentation | `experiment_exposed`; existing outcome events with validated experiment context | First actual UI exposure; server-trusted conversion attribution |
 | Reliability | `page_load`, `app_error` | Coarse client buckets only |
 
 `generation_started → generation_completed|generation_failed` is deduplicated per request. `first_generation_completed`, `first_study_session_completed`, and `first_value_reached` use actor-level milestone keys. `meaningful_study_return` uses one actor/day key. Client events use a UUID idempotency key.

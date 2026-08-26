@@ -36,6 +36,8 @@ function disabled() {
   try { return localStorage.getItem("buddy-ai:analytics-disabled") === "1"; } catch { return false; }
 }
 
+const EXPOSURE_KEYS = new Set<string>();
+
 function deviceType(): SafeAnalyticsProperties["deviceType"] {
   if (typeof window === "undefined") return undefined;
   return window.innerWidth < 640 ? "mobile" : window.innerWidth < 1024 ? "tablet" : "desktop";
@@ -63,4 +65,12 @@ export function trackProductEvent(eventName: TrackableProductEventName, metadata
     body: JSON.stringify(payload),
     keepalive: true,
   }).catch(() => undefined);
+}
+
+export function trackExperimentExposure(assignment: { experimentId: string; variant: string; surface: NonNullable<SafeAnalyticsProperties["experimentSurface"]>; shouldExpose: boolean }) {
+  if (!assignment.shouldExpose || disabled()) return;
+  const key = `${assignment.experimentId}:${assignment.surface}`;
+  if (EXPOSURE_KEYS.has(key)) return;
+  EXPOSURE_KEYS.add(key);
+  trackProductEvent("experiment_exposed", { experimentId: assignment.experimentId, variant: assignment.variant, experimentSurface: assignment.surface });
 }
