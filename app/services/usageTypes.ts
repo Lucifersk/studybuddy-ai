@@ -14,6 +14,9 @@ export type UsageSummary = {
   resetAt: string;
   nearLimit: boolean;
   limitReached: boolean;
+  baseRemaining?: number;
+  bonusCreditsAvailable?: number;
+  bonusCreditsReserved?: number;
 };
 
 export type TranscriptionUsageSummary = UsageSummary & {

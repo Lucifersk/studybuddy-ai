@@ -192,7 +192,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
       segmentsRef.current = []; durationsRef.current = []; chunksRef.current = []; retryIndexRef.current = 0; setHasRetainedAudio(false);
       setNotice("Transcript ready. You can edit it before saving.");
     } catch (caught) {
-      if (caught instanceof TranscriptionRequestError && caught.usage) setUsage(caught.usage);
+      if (caught instanceof TranscriptionRequestError && caught.usage && "monthlyUsedSeconds" in caught.usage) setUsage(caught.usage as TranscriptionUsageSummary);
       setError(caught instanceof Error ? caught.message : "We couldn't transcribe this lecture. Your audio remains in this tab for retry.");
       setState("error");
     }

@@ -8,6 +8,8 @@ import { actorForUser, resolveAuthenticatedPlan } from "../../services/usagePers
 import { getPlanOverview } from "../../services/planPersistence";
 import { getRetentionDashboard, retentionLocalDate } from "../../services/retentionPersistence";
 import { syncInAppReminder } from "../../services/notificationPersistence";
+import { attachReferralFromRequest, qualifyReferralAfterFirstValue } from "../../services/referralPersistence.ts";
+import { REFERRAL_COOKIE } from "../../utils/referralConfig.ts";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -16,6 +18,8 @@ export async function GET(request: Request) {
   try {
     const { db, user } = await authenticatedPersistenceContext();
     const now = Date.now();
+    const attribution = await attachReferralFromRequest(db, user, request, now);
+    await qualifyReferralAfterFirstValue(db, user.userId, now);
     const timezoneOffset = Number(new URL(request.url).searchParams.get("timezoneOffset") ?? 0);
     const today = retentionLocalDate(now, timezoneOffset);
     const [data, lectures, learningInsights, todayPlan, mistakes, planType] = await Promise.all([
@@ -30,7 +34,9 @@ export async function GET(request: Request) {
     const merged = { ...data, lectures, learningInsights, todayPlan, mistakes, planOverview, progress: { ...data.progress, totalLectures: lectures.length } };
     const retention = await getRetentionDashboard(db, user.userId, { dashboard: merged, lectures, learningInsights, todayPlan, mistakes, planOverview }, timezoneOffset, now);
     const notification = await syncInAppReminder(db, user, retention, now);
-    return Response.json({ ...merged, retention, notification });
+    const response = Response.json({ ...merged, retention, notification });
+    if (attribution.clearCookie) response.headers.append("Set-Cookie", `${REFERRAL_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${new URL(request.url).protocol === "https:" ? "; Secure" : ""}`);
+    return response;
   } catch (error) {
     return persistenceErrorResponse(error, "We couldn't load your dashboard.");
   }

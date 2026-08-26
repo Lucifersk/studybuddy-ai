@@ -9,13 +9,13 @@ import type { TranscriptionUsageMetadata, TranscriptionUsageSummary, UsageSummar
 import { audioExtension } from "../utils/lectureRecording";
 import { PersistenceRequestError } from "./studyPersistenceClient";
 
-type ErrorBody = { error?: string; message?: string; code?: string; usage?: TranscriptionUsageSummary };
+type ErrorBody = { error?: string; message?: string; code?: string; usage?: UsageSummary };
 
 export class TranscriptionRequestError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly usage?: TranscriptionUsageSummary;
-  constructor(message: string, status: number, code: string, usage?: TranscriptionUsageSummary) {
+  readonly usage?: UsageSummary;
+  constructor(message: string, status: number, code: string, usage?: UsageSummary) {
     super(message); this.name = "TranscriptionRequestError"; this.status = status; this.code = code; this.usage = usage;
   }
 }

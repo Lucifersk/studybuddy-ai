@@ -31,6 +31,8 @@ type GenerationRequestRow = {
   internal_ai_requests: number;
   generation_source: "pending" | "ai" | "smart-fallback" | "mixed";
   counts_toward_quota: number;
+  bonus_credit_ledger_id: string | null;
+  bonus_credit_reserved: number;
 };
 
 type CounterRow = { used_count: number; reserved_count: number };
@@ -86,10 +88,18 @@ export async function getUsageSummary(db: D1DatabaseLike, actor: UsageActor, now
     FROM usage_daily_counters
     WHERE actor_key = ? AND usage_date = ?
   `).bind(actor.actorKey, usageDate).first<CounterRow>();
+  const bonus = actor.userId ? await db.prepare(`
+    SELECT COALESCE(SUM(remaining_amount-reserved_amount),0) available,
+      COALESCE(SUM(reserved_amount),0) reserved
+    FROM usage_credit_ledger WHERE user_id=?
+  `).bind(actor.userId).first<{ available: number; reserved: number }>() : null;
   const limit = PLAN_LIMITS[actor.plan].aiGenerationsPerDay;
   const used = Number(row?.used_count ?? 0);
   const reserved = Number(row?.reserved_count ?? 0);
-  const remaining = Math.max(limit - used - reserved, 0);
+  const baseRemaining = Math.max(limit - used - reserved, 0);
+  const bonusCreditsAvailable = Number(bonus?.available ?? 0);
+  const bonusCreditsReserved = Number(bonus?.reserved ?? 0);
+  const remaining = baseRemaining + bonusCreditsAvailable;
   return {
     plan: actor.plan,
     planLabel: planLabel(actor.plan),
@@ -100,6 +110,9 @@ export async function getUsageSummary(db: D1DatabaseLike, actor: UsageActor, now
     resetAt: nextUtcReset(now),
     nearLimit: remaining > 0 && remaining <= Math.max(1, Math.ceil(limit * 0.2)),
     limitReached: remaining === 0,
+    baseRemaining,
+    bonusCreditsAvailable,
+    bonusCreditsReserved,
   };
 }
 
@@ -136,7 +149,7 @@ async function requestByClientId(db: D1DatabaseLike, actorKey: string, clientReq
   return db.prepare(`
     SELECT id, actor_key, client_request_id, generation_type, source_type, plan, usage_date,
       status, chunk_count, completed_chunks, active_chunk_index, internal_ai_requests,
-      generation_source, counts_toward_quota
+      generation_source, counts_toward_quota, bonus_credit_ledger_id, bonus_credit_reserved
     FROM generation_requests
     WHERE actor_key = ? AND client_request_id = ?
   `).bind(actorKey, clientRequestId).first<GenerationRequestRow>();
@@ -159,8 +172,9 @@ async function usageErrorFromDatabase(db: D1DatabaseLike, actor: UsageActor, now
   return new UsagePersistenceError("Usage tracking is temporarily unavailable. Please try again.", "usage_unavailable", 503, usage);
 }
 
-export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageActor, rawMetadata: GenerationUsageMetadata, now = Date.now()) {
+export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageActor, rawMetadata: GenerationUsageMetadata, now = Date.now(), options: { allowBonusCredits?: boolean } = {}) {
   const metadata = validateGenerationUsageMetadata(rawMetadata);
+  const allowBonusCredits = options.allowBonusCredits !== false;
   if ((metadata.sourceType === "pdf" || metadata.sourceType === "ocr") && metadata.pageCount !== null && metadata.pageCount > PLAN_LIMITS[actor.plan].maxPdfPages) {
     throw new UsagePersistenceError(`Your ${planLabel(actor.plan)} plan supports PDFs up to ${PLAN_LIMITS[actor.plan].maxPdfPages} pages. Choose a smaller PDF or compare plans.`, "pdf_plan_limit_reached", 429, await getUsageSummary(db, actor, now));
   }
@@ -190,12 +204,43 @@ export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageA
   const operationGuardId = `operation:${requestId}:${now}`;
   const rateGuardId = `rate:${requestId}:${now}`;
   const quotaGuardId = `quota:${requestId}:${now}`;
+  const reserveWithBonus = async () => {
+    if (!actor.userId) throw new UsagePersistenceError(`You've used today's ${dailyLimit} AI generations. Your limit resets at 00:00 UTC.`, "usage_limit_reached", 429, await getUsageSummary(db, actor, now));
+    const ledger = await db.prepare(`SELECT id FROM usage_credit_ledger WHERE user_id=? AND remaining_amount-reserved_amount>0 ORDER BY created_at,id LIMIT 1`).bind(actor.userId).first<{ id: string }>();
+    if (!ledger) throw new UsagePersistenceError(`You've used today's ${dailyLimit} AI generations and have no bonus credits left. Your daily limit resets at 00:00 UTC.`, "usage_limit_reached", 429, await getUsageSummary(db, actor, now));
+    const bonusOperationGuardId = `bonus-operation:${requestId}:${now}`;
+    const bonusRateGuardId = `bonus-rate:${requestId}:${now}`;
+    const bonusQuotaGuardId = `bonus-quota:${requestId}:${now}`;
+    const requestStatement = existing
+      ? db.prepare(`UPDATE generation_requests SET plan=?,daily_limit=?,rate_limit=?,rate_window_start=?,usage_date=?,status='reserved',active_chunk_index=-1,bonus_credit_ledger_id=?,bonus_credit_reserved=1,updated_at=? WHERE id=? AND status='failed'`)
+        .bind(actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests, rateWindowStart, usageDate, ledger.id, now, existing.id)
+      : db.prepare(`INSERT INTO generation_requests (id,actor_key,client_request_id,user_id,guest_id,generation_type,source_type,plan,daily_limit,rate_limit,rate_window_start,usage_date,status,chunk_count,completed_chunks,active_chunk_index,internal_ai_requests,generation_source,counts_toward_quota,bonus_credit_ledger_id,bonus_credit_reserved,page_count,model,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'reserved',?,0,-1,0,'pending',0,?,1,?,NULL,?,?)`)
+        .bind(requestId, actor.actorKey, metadata.generationRequestId, actor.userId, actor.guestId, metadata.generationType, metadata.sourceType, actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests, rateWindowStart, usageDate, metadata.chunkCount, ledger.id, metadata.pageCount, now, now);
+    try {
+      await db.batch([
+        requestStatement,
+        db.prepare(`INSERT INTO usage_atomic_guards (id,rate_allowed,quota_allowed) VALUES (?,NULL,CASE WHEN changes()=1 THEN 1 ELSE 0 END)`).bind(bonusOperationGuardId),
+        db.prepare(`INSERT INTO generation_rate_windows (id,actor_key,window_start,request_count,updated_at) VALUES (?,?,?,1,?) ON CONFLICT(actor_key,window_start) DO UPDATE SET request_count=request_count+1,updated_at=excluded.updated_at WHERE request_count<?`).bind(`${actor.actorKey}:${rateWindowStart}`, actor.actorKey, rateWindowStart, now, GENERATION_RATE_LIMIT.requests),
+        db.prepare(`INSERT INTO usage_atomic_guards (id,rate_allowed,quota_allowed) VALUES (?,CASE WHEN changes()=1 THEN 1 ELSE 0 END,NULL)`).bind(bonusRateGuardId),
+        db.prepare(`UPDATE usage_credit_ledger SET reserved_amount=reserved_amount+1,updated_at=? WHERE id=? AND user_id=? AND remaining_amount-reserved_amount>0`).bind(now, ledger.id, actor.userId),
+        db.prepare(`INSERT INTO usage_atomic_guards (id,rate_allowed,quota_allowed) VALUES (?,NULL,CASE WHEN changes()=1 THEN 1 ELSE 0 END)`).bind(bonusQuotaGuardId),
+        db.prepare(`DELETE FROM usage_atomic_guards WHERE id IN (?,?,?)`).bind(bonusOperationGuardId, bonusRateGuardId, bonusQuotaGuardId),
+      ]);
+    } catch (error) {
+      throw await usageErrorFromDatabase(db, actor, now, error);
+    }
+  };
+  const beforeReservation = await getUsageSummary(db, actor, now);
+  if (beforeReservation.baseRemaining === 0 && actor.userId && allowBonusCredits) await reserveWithBonus();
+  else if (beforeReservation.baseRemaining === 0 && !allowBonusCredits) throw new UsagePersistenceError(`You've used today's ${dailyLimit} AI generations. Referral credits are reserved for standard study-material generation.`, "usage_limit_reached", 429, beforeReservation);
+  else {
   try {
     const requestStatement = existing
       ? db.prepare(`
         UPDATE generation_requests
         SET plan = ?, daily_limit = ?, rate_limit = ?, rate_window_start = ?, usage_date = ?,
-          status = 'reserved', active_chunk_index = -1, updated_at = ?
+          status = 'reserved', active_chunk_index = -1, bonus_credit_ledger_id=NULL,
+          bonus_credit_reserved=0, updated_at = ?
         WHERE id = ? AND status = 'failed'
       `).bind(actor.plan, dailyLimit, GENERATION_RATE_LIMIT.requests, rateWindowStart, usageDate, now, existing.id)
       : db.prepare(`
@@ -242,7 +287,15 @@ export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageA
         .bind(operationGuardId, rateGuardId, quotaGuardId),
     ]);
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (actor.userId && allowBonusCredits && /usage_atomic_guards_quota_allowed|usage_limit_reached/i.test(message)) {
+      await reserveWithBonus();
+    } else if (/usage_atomic_guards_quota_allowed|usage_limit_reached/i.test(message)) {
+      throw new UsagePersistenceError(`You've used today's ${dailyLimit} AI generations. Referral credits are reserved for standard study-material generation.`, "usage_limit_reached", 429, await getUsageSummary(db, actor, now));
+    } else {
     throw await usageErrorFromDatabase(db, actor, now, error);
+    }
+  }
   }
 
   const reserved = await requestByClientId(db, actor.actorKey, metadata.generationRequestId);
@@ -258,7 +311,7 @@ export async function claimGenerationChunk(db: D1DatabaseLike, actor: UsageActor
       AND active_chunk_index = -1 AND completed_chunks = ? AND chunk_count = ?
     RETURNING id, actor_key, client_request_id, generation_type, source_type, plan, usage_date,
       status, chunk_count, completed_chunks, active_chunk_index, internal_ai_requests,
-      generation_source, counts_toward_quota
+      generation_source, counts_toward_quota, bonus_credit_ledger_id, bonus_credit_reserved
   `).bind(metadata.chunkIndex, now, actor.actorKey, metadata.generationRequestId, metadata.chunkIndex, metadata.chunkCount).first<GenerationRequestRow>();
   if (row) return row;
 
@@ -308,20 +361,22 @@ export async function recordGenerationChunk(
 }
 
 export async function failGenerationRequest(db: D1DatabaseLike, actor: UsageActor, clientRequestId: string, now = Date.now()) {
+  const current = await requestByClientId(db, actor.actorKey, clientRequestId);
+  if (!current || current.status !== "reserved") return;
   await db.batch([
     db.prepare(`
       UPDATE generation_requests
       SET status = 'failed', active_chunk_index = -1, updated_at = ?
       WHERE actor_key = ? AND client_request_id = ? AND status = 'reserved'
     `).bind(now, actor.actorKey, clientRequestId),
-    db.prepare(`
+    ...(current.bonus_credit_reserved && current.bonus_credit_ledger_id ? [db.prepare(`
+      UPDATE usage_credit_ledger SET reserved_amount=MAX(reserved_amount-1,0),updated_at=?
+      WHERE id=? AND user_id=? AND changes()=1
+    `).bind(now, current.bonus_credit_ledger_id, actor.userId)] : [db.prepare(`
       UPDATE usage_daily_counters
       SET reserved_count = MAX(reserved_count - 1, 0), updated_at = ?
-      WHERE changes() = 1 AND (actor_key, usage_date) = (
-        SELECT actor_key, usage_date FROM generation_requests
-        WHERE actor_key = ? AND client_request_id = ?
-      )
-    `).bind(now, actor.actorKey, clientRequestId),
+      WHERE actor_key=? AND usage_date=? AND changes()=1
+    `).bind(now, actor.actorKey, current.usage_date)]),
   ]);
 }
 
@@ -334,19 +389,23 @@ export async function completeGenerationRequest(db: D1DatabaseLike, actor: Usage
     throw new UsagePersistenceError("Generation is not ready to complete.", "generation_not_ready", 409);
   }
   const countsTowardQuota = current.internal_ai_requests > 0;
+  const quotaStatement = current.bonus_credit_reserved && current.bonus_credit_ledger_id
+    ? db.prepare(`UPDATE usage_credit_ledger SET reserved_amount=MAX(reserved_amount-1,0),remaining_amount=MAX(remaining_amount-CASE WHEN ?=1 THEN 1 ELSE 0 END,0),updated_at=? WHERE id=? AND user_id=? AND changes()=1`)
+      .bind(countsTowardQuota ? 1 : 0, now, current.bonus_credit_ledger_id, actor.userId)
+    : db.prepare(`
+      UPDATE usage_daily_counters
+      SET reserved_count = MAX(reserved_count - 1, 0),
+        used_count = used_count + CASE WHEN ? = 1 THEN 1 ELSE 0 END,
+        plan = ?, updated_at = ?
+      WHERE actor_key = ? AND usage_date = ? AND changes()=1
+    `).bind(countsTowardQuota ? 1 : 0, current.plan, now, actor.actorKey, current.usage_date);
   await db.batch([
     db.prepare(`
       UPDATE generation_requests
       SET status = 'succeeded', counts_toward_quota = ?, updated_at = ?
       WHERE id = ? AND status = 'reserved' AND active_chunk_index = -1 AND completed_chunks = chunk_count
     `).bind(countsTowardQuota ? 1 : 0, now, current.id),
-    db.prepare(`
-      UPDATE usage_daily_counters
-      SET reserved_count = MAX(reserved_count - 1, 0),
-        used_count = used_count + CASE WHEN ? = 1 THEN 1 ELSE 0 END,
-        plan = ?, updated_at = ?
-      WHERE changes() = 1 AND actor_key = ? AND usage_date = ?
-    `).bind(countsTowardQuota ? 1 : 0, current.plan, now, actor.actorKey, current.usage_date),
+    quotaStatement,
     db.prepare(`
       INSERT INTO usage_events (
         id, actor_key, user_id, guest_id, request_id, generation_type, source_type,

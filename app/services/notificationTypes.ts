@@ -1,4 +1,4 @@
-export type ReminderType = "exam" | "due_review" | "study_plan" | "mistake_review" | "weak_topic" | "inactivity" | "weekly_progress";
+export type ReminderType = "exam" | "due_review" | "study_plan" | "mistake_review" | "weak_topic" | "inactivity" | "weekly_progress" | "referral_reward";
 export type ReminderChannel = "in_app" | "email";
 
 export type NotificationPreferences = {

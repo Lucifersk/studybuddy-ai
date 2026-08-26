@@ -6,6 +6,8 @@ import {
   resolveAuthenticatedPlan,
   type UsageActor,
 } from "./usagePersistence.ts";
+import { attachReferralFromRequest } from "./referralPersistence.ts";
+import { REFERRAL_COOKIE } from "../utils/referralConfig.ts";
 
 const GUEST_COOKIE = "buddy_guest_id";
 const GUEST_ID_PATTERN = /^[a-f0-9-]{36}$/i;
@@ -15,6 +17,7 @@ export type UsageRequestContext = {
   actor: UsageActor;
   newGuestId: string | null;
   secureCookie: boolean;
+  clearReferralCookie: boolean;
 };
 
 function readCookie(request: Request, name: string) {
@@ -34,11 +37,14 @@ export async function usageRequestContext(request: Request): Promise<UsageReques
   const db = getD1Database() as unknown as D1DatabaseLike;
   const secureCookie = new URL(request.url).protocol === "https:";
   const user = await getChatGPTUser();
-  if (user) return { db, actor: actorForUser(user.userId, await resolveAuthenticatedPlan(db, user.userId)), newGuestId: null, secureCookie };
+  if (user) {
+    const attribution = await attachReferralFromRequest(db, user, request);
+    return { db, actor: actorForUser(user.userId, await resolveAuthenticatedPlan(db, user.userId)), newGuestId: null, secureCookie, clearReferralCookie: attribution.clearCookie };
+  }
 
   const cookieId = readCookie(request, GUEST_COOKIE);
   const guestId = cookieId && GUEST_ID_PATTERN.test(cookieId) ? cookieId : crypto.randomUUID();
-  return { db, actor: actorForGuest(guestId), newGuestId: guestId === cookieId ? null : guestId, secureCookie };
+  return { db, actor: actorForGuest(guestId), newGuestId: guestId === cookieId ? null : guestId, secureCookie, clearReferralCookie: false };
 }
 
 export function usageResponse(context: UsageRequestContext, body: unknown, status = 200) {
@@ -46,6 +52,7 @@ export function usageResponse(context: UsageRequestContext, body: unknown, statu
   if (context.newGuestId) {
     headers.append("Set-Cookie", `${GUEST_COOKIE}=${encodeURIComponent(context.newGuestId)}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${context.secureCookie ? "; Secure" : ""}`);
   }
+  if (context.clearReferralCookie) headers.append("Set-Cookie", `${REFERRAL_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${context.secureCookie ? "; Secure" : ""}`);
   return new Response(JSON.stringify(body), { status, headers });
 }
 

@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     const response = await createAdaptiveSession(context.db, context.actor.userId, body, async (args) => {
       generationRequestId = adaptiveRequestId!;
       const metadata = { generationRequestId, generationType: "quiz" as const, sourceType: args.sourceType, chunkCount: 1, chunkIndex: 0, pageCount: null };
-      await reserveGenerationRequest(context!.db, context!.actor, metadata);
+      await reserveGenerationRequest(context!.db, context!.actor, metadata, Date.now(), { allowBonusCredits: false });
       const claimed = await claimGenerationChunk(context!.db, context!.actor, metadata);
       try {
         const generated = await generateAdaptiveQuestions(args);

@@ -73,6 +73,10 @@ const MIGRATIONS = [
   "0014_flimsy_calypso.sql",
   "0015_heavy_lucky_pierre.sql",
   "0016_curly_jigsaw.sql",
+  "0017_familiar_saracen.sql",
+  "0018_silky_swarm.sql",
+  "0019_shallow_taskmaster.sql",
+  "0020_stale_prima.sql",
 ];
 
 async function createDatabase() {
@@ -143,6 +147,7 @@ test("failed requests release quota and retrying the same id consumes only once"
   assert.deepEqual(await getUsageSummary(db, actor, now + 3), {
     plan: "guest", planLabel: "Guest", used: 0, limit: 3, remaining: 3, reserved: 0,
     resetAt: "2026-08-24T00:00:00.000Z", nearLimit: false, limitReached: false,
+    baseRemaining: 3, bonusCreditsAvailable: 0, bonusCreditsReserved: 0,
   });
 
   const retried = await reserveGenerationRequest(db, actor, details, now + 61_000);

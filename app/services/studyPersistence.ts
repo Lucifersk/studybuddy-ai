@@ -18,6 +18,15 @@ export type D1DatabaseLike = {
   batch(statements: D1PreparedStatementLike[]): Promise<unknown[]>;
 };
 
+async function tryQualifyReferral(db: D1DatabaseLike, userId: string, now: number) {
+  try {
+    const { qualifyReferralAfterFirstValue } = await import("./referralPersistence.ts");
+    await qualifyReferralAfterFirstValue(db, userId, now);
+  } catch {
+    // Saving study material must remain successful; a later authenticated referral read retries qualification.
+  }
+}
+
 export type StudySourceInput = {
   title: string;
   sourceType: StudySetSource;
@@ -403,6 +412,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
     if (input.sourceType === "lecture" && input.lectureId && input.sourceChapterId) statements.push(db.prepare("UPDATE chapter_study_sets SET focus = ?, updated_at = ? WHERE chapter_id = ? AND study_set_id = ? AND user_id = ?").bind(input.lectureFocus || "balanced", now, input.sourceChapterId, studySetId, userId));
     else if (input.sourceType === "lecture" && input.lectureId) statements.push(db.prepare("UPDATE lecture_study_sets SET focus = ?, updated_at = ? WHERE lecture_id = ? AND study_set_id = ? AND user_id = ?").bind(input.lectureFocus || "balanced", now, input.lectureId, studySetId, userId));
     await db.batch(statements);
+    await tryQualifyReferral(db, userId, now);
     return { studySetId, savedAt: now, duplicate: false };
   }
 
@@ -416,6 +426,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
       : null;
   try {
     await db.batch([insert, ...contentStatements(db, input, studySetId, userId, now, false), ...(link ? [link] : [])]);
+    await tryQualifyReferral(db, userId, now);
     return { studySetId, savedAt: now, duplicate: false };
   } catch (error) {
     const existing = await studySetBySaveKey(db, userId, input.clientSaveKey);

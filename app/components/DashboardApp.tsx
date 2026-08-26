@@ -199,7 +199,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
     const current = data?.notification;
     if (!current?.id) return;
     void fetch(`/api/notifications/${encodeURIComponent(current.id)}`, { method: "PATCH" });
-    trackProductEvent("reminder_opened", { eventContext: current.type === "due_review" ? "due_review_reminder" : current.type === "study_plan" ? "study_plan_reminder" : current.type === "exam" ? "exam_reminder" : current.type === "mistake_review" ? "mistake_reminder" : current.type === "weak_topic" ? "weak_topic_reminder" : current.type === "weekly_progress" ? "weekly_summary" : "inactivity_reminder" });
+    if (current.type !== "referral_reward") trackProductEvent("reminder_opened", { eventContext: current.type === "due_review" ? "due_review_reminder" : current.type === "study_plan" ? "study_plan_reminder" : current.type === "exam" ? "exam_reminder" : current.type === "mistake_review" ? "mistake_reminder" : current.type === "weak_topic" ? "weak_topic_reminder" : current.type === "weekly_progress" ? "weekly_summary" : "inactivity_reminder" });
   }
 
   function postponeContinuation() {
@@ -217,7 +217,7 @@ export function DashboardApp({ user, signInPath, signOutPath }: Props) {
           <div className="welcome-actions">{hasSession && <Link className="secondary-button link-button" href="/">Continue session</Link>}<Link className="secondary-button link-button" href="/?new=1">＋ New Study</Link></div>
         </header>}
         {notice && <div className="dashboard-notice" role="status"><span>✓</span>{notice}<button type="button" onClick={() => setNotice("")} aria-label="Dismiss message">×</button></div>}
-        {data?.notification && !doneForToday && <aside className="study-reminder" aria-label="Study reminder"><div><span className="step-label">Study reminder</span><h2>{data.notification.title}</h2><p>{data.notification.body}</p></div><div><Link className="secondary-button link-button" href={data.notification.actionHref} onClick={openReminder}>{data.notification.actionLabel}</Link><button type="button" className="reminder-dismiss" onClick={dismissReminder} aria-label="Dismiss study reminder">Dismiss</button></div></aside>}
+        {data?.notification && (!doneForToday || data.notification.type === "referral_reward") && <aside className="study-reminder" aria-label={data.notification.type === "referral_reward" ? "Account reward" : "Study reminder"}><div><span className="step-label">{data.notification.type === "referral_reward" ? "Account reward" : "Study reminder"}</span><h2>{data.notification.title}</h2><p>{data.notification.body}</p></div><div><Link className="secondary-button link-button" href={data.notification.actionHref} onClick={openReminder}>{data.notification.actionLabel}</Link><button type="button" className="reminder-dismiss" onClick={dismissReminder} aria-label="Dismiss notification">Dismiss</button></div></aside>}
 
         {!onboarding && !data && !error && <div className="dashboard-loading" role="status" aria-label="Loading dashboard"><i /><i /><i /></div>}
         {error && <div className="dashboard-error" role="alert"><b>Dashboard couldn’t load</b><p>{error}</p><button className="secondary-button" onClick={load}>Try again</button></div>}

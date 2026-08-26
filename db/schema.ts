@@ -627,6 +627,8 @@ export const generationRequests = sqliteTable("generation_requests", {
   internalAiRequests: integer("internal_ai_requests").notNull().default(0),
   generationSource: text("generation_source", { enum: ["pending", "ai", "smart-fallback", "mixed"] }).notNull().default("pending"),
   countsTowardQuota: integer("counts_toward_quota", { mode: "boolean" }).notNull().default(false),
+  bonusCreditLedgerId: text("bonus_credit_ledger_id"),
+  bonusCreditReserved: integer("bonus_credit_reserved", { mode: "boolean" }).notNull().default(false),
   pageCount: integer("page_count"),
   model: text("model"),
   createdAt: integer("created_at").notNull(),
@@ -834,6 +836,95 @@ export const productEvents = sqliteTable("product_events", {
   index("product_events_user_created_idx").on(table.userId, table.createdAt),
 ]);
 
+export const referralProfiles = sqliteTable("referral_profiles", {
+  userId: text("user_id").primaryKey(),
+  referralCode: text("referral_code").notNull(),
+  accountEmailHash: text("account_email_hash").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("referral_profiles_code_unique").on(table.referralCode),
+]);
+
+export const referrals = sqliteTable("referrals", {
+  id: text("id").primaryKey(),
+  referrerUserId: text("referrer_user_id").notNull(),
+  referredUserId: text("referred_user_id").notNull(),
+  referralCode: text("referral_code").notNull(),
+  status: text("status", { enum: ["pending", "qualified", "rewarded", "rejected"] }).notNull().default("pending"),
+  attributedAt: integer("attributed_at").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  qualifiedAt: integer("qualified_at"),
+  rewardedAt: integer("rewarded_at"),
+  rejectionReason: text("rejection_reason"),
+  rewardToken: text("reward_token"),
+  referrerRewardAmount: integer("referrer_reward_amount").notNull().default(0),
+  referredRewardAmount: integer("referred_reward_amount").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("referrals_referred_user_unique").on(table.referredUserId),
+  index("referrals_referrer_status_created_idx").on(table.referrerUserId, table.status, table.createdAt),
+]);
+
+export const usageCreditLedger = sqliteTable("usage_credit_ledger", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  source: text("source", { enum: ["referral"] }).notNull(),
+  referralId: text("referral_id").notNull(),
+  rewardRole: text("reward_role", { enum: ["referrer", "referred"] }).notNull(),
+  amount: integer("amount").notNull(),
+  remainingAmount: integer("remaining_amount").notNull(),
+  reservedAmount: integer("reserved_amount").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("usage_credit_ledger_referral_role_unique").on(table.referralId, table.rewardRole),
+  index("usage_credit_ledger_user_balance_idx").on(table.userId, table.remainingAmount, table.createdAt),
+  check("usage_credit_ledger_non_negative", sql`${table.amount} >= 0 AND ${table.remainingAmount} >= 0 AND ${table.reservedAmount} >= 0 AND ${table.reservedAmount} <= ${table.remainingAmount}`),
+]);
+
+export const referralMonthlyRewards = sqliteTable("referral_monthly_rewards", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  usageMonth: text("usage_month").notNull(),
+  rewardCount: integer("reward_count").notNull().default(0),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("referral_monthly_rewards_user_month_unique").on(table.userId, table.usageMonth),
+]);
+
+export const referralOperationGuards = sqliteTable("referral_operation_guards", {
+  id: text("id").primaryKey(),
+  qualificationAllowed: integer("qualification_allowed").notNull().default(0),
+  referrerRewardAllowed: integer("referrer_reward_allowed").notNull().default(0),
+});
+
+export const referralRateWindows = sqliteTable("referral_rate_windows", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  action: text("action").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("referral_rate_actor_action_window_unique").on(table.actorKey, table.action, table.windowStart),
+]);
+
+export const referralAnalyticsEvents = sqliteTable("referral_analytics_events", {
+  id: text("id").primaryKey(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  referralId: text("referral_id"),
+  eventName: text("event_name", { enum: ["referral_page_viewed", "referral_link_copied", "referral_link_shared", "referral_signup", "referral_qualified", "referral_reward_granted"] }).notNull(),
+  dedupeKey: text("dedupe_key").notNull(),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  uniqueIndex("referral_analytics_dedupe_unique").on(table.dedupeKey),
+  index("referral_analytics_event_created_idx").on(table.eventName, table.createdAt),
+]);
+
 export const notificationPreferences = sqliteTable("notification_preferences", {
   userId: text("user_id").primaryKey(),
   accountEmail: text("account_email"),
@@ -869,7 +960,7 @@ export const notificationDayStates = sqliteTable("notification_day_states", {
 export const inAppNotifications = sqliteTable("in_app_notifications", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
-  type: text("type", { enum: ["due_review", "study_plan", "exam", "mistake_review", "weak_topic", "inactivity", "weekly_progress"] }).notNull(),
+  type: text("type", { enum: ["due_review", "study_plan", "exam", "mistake_review", "weak_topic", "inactivity", "weekly_progress", "referral_reward"] }).notNull(),
   title: text("title").notNull(),
   body: text("body").notNull(),
   actionLabel: text("action_label").notNull(),
