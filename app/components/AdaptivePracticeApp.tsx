@@ -58,10 +58,12 @@ export function AdaptivePracticeApp({ user, signInPath, signOutPath }: { user: C
   const [planLimitReached, setPlanLimitReached] = useState(false);
 
   useEffect(() => { const timer = window.setTimeout(() => { setScope(querySetup()); setGuest(parseGuestPayload()); }, 0); void loadPlanOverview().then(setPlanOverview).catch(() => undefined); return () => window.clearTimeout(timer); }, [user]);
+  useEffect(() => { if (hintUsed) trackProductEvent("adaptive_hint_used", { scopeType: response?.session.scopeType === "weak_topics" || response?.session.scopeType === "mixed" ? "general" : response?.session.scopeType, feature: "adaptive_practice" }); }, [hintUsed, response?.session.scopeType]);
   const guestBank = useMemo(() => guest ? guest.quiz.map((item, index) => guestCandidate(item, index, guest.difficulty || "medium", guest.title || "Current study set")) : [], [guest]);
 
   async function start() {
     setError(""); setFeedback(null); setSelected(null); setHintUsed(false); setReviewMistakes(false); setView("loading");
+    trackProductEvent("adaptive_practice_started", { scopeType: scope?.scopeType === "weak_topics" || scope?.scopeType === "mixed" ? "general" : scope?.scopeType, questionCountBucket: target <= 5 ? "1_5" : target <= 10 ? "6_10" : target <= 20 ? "11_20" : "21_plus", feature: "adaptive_practice" });
     if (!user) {
       if (!guestBank.length) { setError("Create a quiz first, then choose Adaptive Practice."); setView("setup"); return; }
       try {

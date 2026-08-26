@@ -8,7 +8,14 @@ type SignalRow = { due_cards:number; pending_tasks:number; planned_minutes:numbe
 type DeliveryRow = { id:string;status:"pending"|"sent"|"failed"|"suppressed";attempts:number;next_attempt_at:number|null };
 
 function reminderContext(type:StudyReminder["type"]){return type==="due_review"?"due_review_reminder":type==="study_plan"?"study_plan_reminder":type==="exam"?"exam_reminder":type==="mistake_review"?"mistake_reminder":type==="weak_topic"?"weak_topic_reminder":type==="weekly_progress"?"weekly_summary":"inactivity_reminder";}
-async function safeEvent(db:D1DatabaseLike,userId:string,eventName:"reminder_eligible"|"reminder_sent"|"reminder_suppressed",type:StudyReminder["type"],now:number){await db.prepare("INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at) VALUES (?,?,?,NULL,?,NULL,NULL,NULL,?,?)").bind(crypto.randomUUID(),`user:${userId}`,userId,eventName,reminderContext(type),now).run();}
+async function safeEvent(db:D1DatabaseLike,userId:string,eventName:"reminder_eligible"|"reminder_sent"|"reminder_suppressed",type:StudyReminder["type"],now:number){
+  await db.prepare("INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at) VALUES (?,?,?,NULL,?,NULL,NULL,NULL,?,?)").bind(crypto.randomUUID(),`user:${userId}`,userId,eventName,reminderContext(type),now).run();
+  try {
+    const [{trackServerEvent},usage]=await Promise.all([import("./productAnalyticsPersistence.ts"),import("./usagePersistence.ts")]);
+    const actor=usage.actorForUser(userId,await usage.resolveAuthenticatedPlan(db,userId,now));
+    await trackServerEvent(db,actor,eventName,{eventContext:reminderContext(type)},{dedupeKey:`reminder:${userId}:${type}:${eventName}:${new Date(now).toISOString().slice(0,10)}`,occurredAt:now});
+  } catch { /* Notification scheduling and delivery remain authoritative. */ }
+}
 
 function prefs(row:UserRow):NotificationPreferences{return{paused:Boolean(row.paused),inAppEnabled:Boolean(row.in_app_enabled),emailEnabled:Boolean(row.email_enabled),dueReviewEnabled:Boolean(row.due_review_enabled),studyPlanEnabled:Boolean(row.study_plan_enabled),examReminderEnabled:Boolean(row.exam_reminder_enabled),mistakeReviewEnabled:Boolean(row.mistake_review_enabled),weeklySummaryEnabled:Boolean(row.weekly_summary_enabled),quietHoursEnabled:Boolean(row.quiet_hours_enabled),quietHoursStart:row.quiet_hours_start,quietHoursEnd:row.quiet_hours_end,preferredReminderTime:row.preferred_reminder_time,timezone:row.timezone,timezoneOffsetMinutes:row.timezone_offset_minutes};}
 function dateDays(a:string,b:string){return Math.round((Date.parse(`${a}T00:00:00Z`)-Date.parse(`${b}T00:00:00Z`))/86_400_000);}

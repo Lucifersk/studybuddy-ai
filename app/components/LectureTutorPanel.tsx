@@ -69,6 +69,8 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
     return () => { current = false; };
   }, [initialChapterId, lectureId]);
 
+  useEffect(() => { trackProductEvent("ask_buddy_opened", { scopeType: initialChapterId ? "chapter" : "lecture", feature: "ask_buddy" }); }, [initialChapterId]);
+
   useEffect(() => { endRef.current?.scrollIntoView({ block: "nearest" }); }, [active?.messages.length, status]);
 
   useEffect(() => {
@@ -99,6 +101,7 @@ export function LectureTutorPanel({ lectureId, chapters, chaptersStale, initialC
     const value = text.trim();
     if (!value || status === "sending") return;
     setStatus("sending"); setError(""); setQuestion("");
+    trackProductEvent("ask_buddy_message_sent", { scopeType: scope, feature: "ask_buddy" });
     try {
       const reply = await askLectureTutorRequest(lectureId, { question: value, conversationId: active?.id || null, scope, chapterId: scope === "chapter" ? chapterId : null, requestId: crypto.randomUUID() });
       const next: LectureConversationDetail = active?.id === reply.conversation.id

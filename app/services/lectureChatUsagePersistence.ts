@@ -3,6 +3,7 @@ import type { LectureChatUsageSummary } from "./usageTypes.ts";
 import type { UsageActor } from "./usagePersistence.ts";
 import { UsagePersistenceError, utcUsageDate } from "./usagePersistence.ts";
 import { LECTURE_CHAT_RATE_LIMIT, LECTURE_CHAT_RESERVATION_TIMEOUT_MS, PLAN_LIMITS, planLabel } from "../utils/planConfig.ts";
+import { trackServerEvent } from "./productAnalyticsPersistence.ts";
 
 type ChatRequestRow = {
   id: string;
@@ -113,5 +114,6 @@ export async function completeLectureChatRequest(db: D1DatabaseLike, actor: Usag
       SELECT 'chat-usage:' || id, actor_key, user_id, guest_id, id, plan, ?, ?, ?, ? FROM lecture_chat_requests WHERE id = ? AND status = 'succeeded'
       ON CONFLICT (request_id) DO NOTHING`).bind(provider.slice(0, 40), model?.slice(0, 120) || null, countsTowardQuota ? 1 : 0, now, current.id),
   ]);
+  await trackServerEvent(db, actor, "ask_buddy_response_completed", { scopeType: "lecture", feature: "ask_buddy", success: true }, { dedupeKey: `ask-buddy:${current.id}:completed`, occurredAt: now });
   return { usage: await getLectureChatUsageSummary(db, actor, now), duplicate: false, responseMessageId };
 }

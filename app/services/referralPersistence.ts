@@ -126,6 +126,12 @@ async function hasExistingAccountValue(db: D1DatabaseLike, userId: string) {
 export async function recordReferralAnalytics(db: D1DatabaseLike, input: { actorKey: string; userId?: string | null; referralId?: string | null; eventName: "referral_page_viewed" | "referral_link_copied" | "referral_link_shared" | "referral_signup" | "referral_qualified" | "referral_reward_granted"; dedupeKey: string }, now = Date.now()) {
   await db.prepare(`INSERT OR IGNORE INTO referral_analytics_events (id,actor_key,user_id,referral_id,event_name,dedupe_key,created_at) VALUES (?,?,?,?,?,?,?)`)
     .bind(crypto.randomUUID(), input.actorKey, input.userId ?? null, input.referralId ?? null, input.eventName, input.dedupeKey, now).run();
+  try {
+    const [{ trackServerEvent }, usage] = await Promise.all([import("./productAnalyticsPersistence.ts"), import("./usagePersistence.ts")]);
+    const actor = input.userId ? usage.actorForUser(input.userId, await usage.resolveAuthenticatedPlan(db, input.userId, now)) : { actorKey: input.actorKey, userId: null, guestId: null, plan: "guest" as const };
+    const eventName = input.eventName === "referral_page_viewed" ? "referral_visit" : input.eventName;
+    await trackServerEvent(db, actor, eventName, {}, { dedupeKey: `referral:${input.dedupeKey}`, occurredAt: now });
+  } catch { /* Referral attribution and rewards never depend on analytics. */ }
 }
 
 export async function attachReferralFromRequest(db: D1DatabaseLike, user: Pick<ChatGPTUser, "userId" | "email">, request: Request, now = Date.now()) {
@@ -183,6 +189,15 @@ export async function qualifyReferralAfterFirstValue(db: D1DatabaseLike, referre
     db.prepare("DELETE FROM referral_operation_guards WHERE id=?").bind(guard),
   ]);
   const saved = await db.prepare("SELECT status,referrer_reward_amount,referred_reward_amount FROM referrals WHERE id=?").bind(referral.id).first<{ status: string; referrer_reward_amount: number; referred_reward_amount: number }>();
+  if (saved?.status === "rewarded") {
+    await recordReferralAnalytics(db, { actorKey: `user:${referredUserId}`, userId: referredUserId, referralId: referral.id, eventName: "referral_qualified", dedupeKey: `qualified:${referral.id}` }, now);
+    await recordReferralAnalytics(db, { actorKey: `user:${referredUserId}`, userId: referredUserId, referralId: referral.id, eventName: "referral_reward_granted", dedupeKey: `reward:${referral.id}` }, now);
+    try {
+      const [{ trackServerEvent }, usage] = await Promise.all([import("./productAnalyticsPersistence.ts"), import("./usagePersistence.ts")]);
+      const actor = usage.actorForUser(referredUserId, await usage.resolveAuthenticatedPlan(db, referredUserId, now));
+      await trackServerEvent(db, actor, "referral_first_value", {}, { dedupeKey: `referral:${referral.id}:first-value`, occurredAt: now });
+    } catch { /* Referral qualification remains authoritative. */ }
+  }
   return { qualified: saved?.status === "rewarded", rewarded: saved?.status === "rewarded", referrerReward: Number(saved?.referrer_reward_amount ?? 0), referredReward: Number(saved?.referred_reward_amount ?? 0) };
 }
 

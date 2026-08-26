@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -25,7 +26,7 @@ export function SaveStudySetPanel({ isAuthenticated, signInPath, title, onTitleC
     return (
       <div className="save-panel guest-save-panel">
         <span><b>Save your progress</b><small>Create a free account to keep this set and continue later.</small></span>
-        <a href={signInPath} onClick={onAuthNavigate}>Sign up to save</a>
+        <a href={signInPath} onClick={() => { trackProductEvent("signup_started"); onAuthNavigate(); }}>Sign up to save</a>
         <button type="button" onClick={() => setGuestDismissed(true)}>Continue as guest</button>
       </div>
     );

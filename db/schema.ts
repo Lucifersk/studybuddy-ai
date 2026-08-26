@@ -836,6 +836,41 @@ export const productEvents = sqliteTable("product_events", {
   index("product_events_user_created_idx").on(table.userId, table.createdAt),
 ]);
 
+// Phase 4G canonical product analytics store. This is intentionally separate
+// from the legacy onboarding milestone table above: canonical events are
+// append-only, repeatable, environment-scoped, and contain only allowlisted
+// metadata.
+export const analyticsEvents = sqliteTable("analytics_events", {
+  id: text("id").primaryKey(),
+  dedupeKey: text("dedupe_key").notNull(),
+  actorKey: text("actor_key").notNull(),
+  userId: text("user_id"),
+  guestId: text("guest_id"),
+  eventName: text("event_name").notNull(),
+  eventVersion: integer("event_version").notNull().default(1),
+  eventSource: text("event_source", { enum: ["client", "server"] }).notNull(),
+  environment: text("environment", { enum: ["development", "preview", "production"] }).notNull(),
+  plan: text("plan", { enum: ["guest", "free", "pro"] }),
+  sourceType: text("source_type", { enum: ["manual_notes", "pdf", "ocr_pdf", "lecture", "sample"] }),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture_notes", "lecture_chapters", "transcription", "adaptive_questions"] }),
+  propertiesJson: text("properties_json").notNull().default("{}"),
+  occurredAt: integer("occurred_at").notNull(),
+  receivedAt: integer("received_at").notNull(),
+}, (table) => [
+  uniqueIndex("analytics_events_dedupe_unique").on(table.dedupeKey),
+  index("analytics_events_name_time_idx").on(table.environment, table.eventName, table.occurredAt),
+  index("analytics_events_user_time_idx").on(table.userId, table.occurredAt),
+  index("analytics_events_actor_time_idx").on(table.actorKey, table.occurredAt),
+]);
+
+export const analyticsIdentityLinks = sqliteTable("analytics_identity_links", {
+  guestId: text("guest_id").primaryKey(),
+  userId: text("user_id").notNull(),
+  linkedAt: integer("linked_at").notNull(),
+}, (table) => [
+  index("analytics_identity_links_user_idx").on(table.userId, table.linkedAt),
+]);
+
 export const referralProfiles = sqliteTable("referral_profiles", {
   userId: text("user_id").primaryKey(),
   referralCode: text("referral_code").notNull(),

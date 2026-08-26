@@ -37,6 +37,9 @@ type Props = {
   onSourceSelected: (source: OnboardingSourceType) => void;
 };
 
+function fileSizeBucket(bytes: number) { return bytes < 1_048_576 ? "under_1mb" as const : bytes < 5_242_880 ? "1_5mb" as const : bytes < 15_728_640 ? "5_15mb" as const : "15mb_plus" as const; }
+function pageCountBucket(pages: number) { return pages <= 1 ? "1" as const : pages <= 10 ? "2_10" as const : pages <= 30 ? "11_30" as const : pages <= 100 ? "31_100" as const : "101_plus" as const; }
+
 export function InputScreen({
   notes,
   setNotes,
@@ -118,8 +121,12 @@ export function InputScreen({
     setOcrMessage("");
     setOcrWarning("");
     setPdfState("reading");
+    trackProductEvent("pdf_upload_started", { sourceType: "pdf", fileSizeBucket: fileSizeBucket(file.size) });
     try {
       const extracted = await extractTextFromPdf(file, { maxBytes: pdfLimits.maxPdfBytes, maxPages: pdfLimits.maxPdfPages });
+      const safePdf = { sourceType: "pdf" as const, fileSizeBucket: fileSizeBucket(file.size), pageCountBucket: pageCountBucket(extracted.pageCount), success: true };
+      trackProductEvent("pdf_upload_completed", safePdf);
+      trackProductEvent("pdf_extraction_completed", safePdf);
       setNotes(extracted.combinedText);
       onPdfExtracted(extracted);
       const assessment = assessPdfText(extracted);
@@ -131,6 +138,7 @@ export function InputScreen({
         ? caught.message
         : "Couldn't read this PDF, try pasting text instead.";
       onError(message);
+      trackProductEvent("app_error", { pageName: "landing", errorCategory: "pdf_error" });
     } finally {
       setPdfState("idle");
     }
@@ -142,6 +150,7 @@ export function InputScreen({
     setOcrMessage("");
     setOcrProgress({ stage: "preparing", current: 0, total: ocrTargetCount, pageNumber: null });
     setPdfState("ocr");
+    trackProductEvent("ocr_started", { sourceType: "ocr_pdf", pageCountBucket: pageCountBucket(ocrTargetCount) });
     const controller = new AbortController();
     ocrController.current = controller;
     try {
@@ -154,11 +163,13 @@ export function InputScreen({
         ? "Some scanned text was difficult to read. Review and edit it before generating."
         : "Scanned text may not be perfect. Review and edit it before generating.");
       setOcrMessage(pdfStudyMode === "first-2000" && extracted.totalWordCount >= 2000 ? "Using the first 2,000 extracted words." : "Scan complete. Your extracted text is ready to review.");
+      trackProductEvent("ocr_completed", { sourceType: "ocr_pdf", pageCountBucket: pageCountBucket(ocrTargetCount), success: true });
     } catch (caught) {
       if (caught instanceof OcrCancelledError) {
         setOcrMessage("Scanning cancelled. Your PDF is still ready if you want to try again.");
       } else {
         setOcrMessage(caught instanceof Error ? caught.message : "We couldn't scan this PDF. Try again or paste the text manually.");
+        trackProductEvent("app_error", { pageName: "landing", errorCategory: "ocr_error" });
       }
     } finally {
       if (ocrController.current === controller) ocrController.current = null;

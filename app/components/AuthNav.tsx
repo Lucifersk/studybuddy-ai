@@ -1,4 +1,5 @@
 import type { ChatGPTUser } from "../chatgpt-auth";
+import { trackProductEvent } from "../utils/productAnalytics";
 
 type Props = {
   user: ChatGPTUser | null;
@@ -24,7 +25,7 @@ export function AuthNav({ user, signInPath, signOutPath, onAuthNavigate }: Props
     <div className="topbar-actions">
       <span className="session-pill"><i /> Guest mode</span>
       <a className="auth-link" href={signInPath} onClick={onAuthNavigate}>Log in</a>
-      <a className="auth-button" href={signInPath} onClick={onAuthNavigate}>Sign up</a>
+      <a className="auth-button" href={signInPath} onClick={() => { trackProductEvent("signup_started"); onAuthNavigate(); }}>Sign up</a>
     </div>
   );
 }

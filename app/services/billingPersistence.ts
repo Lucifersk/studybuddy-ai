@@ -34,6 +34,13 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
 const PROVIDER_ID = /^[A-Za-z0-9_:-]{1,255}$/;
 const UPGRADE_SOURCES = new Set<UpgradeSource>(["pricing_page", "account_page", "generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "dashboard"]);
 
+async function safeBillingAnalytics(db: D1DatabaseLike, userId: string, eventName: "subscription_activated" | "subscription_canceled" | "subscription_expired", plan: "free" | "pro", dedupeKey: string, now: number) {
+  try {
+    const [{ trackServerEvent }, { actorForUser }] = await Promise.all([import("./productAnalyticsPersistence.ts"), import("./usagePersistence.ts")]);
+    await trackServerEvent(db, actorForUser(userId, plan), eventName, { success: true, eventContext: "checkout_return" }, { dedupeKey, occurredAt: now });
+  } catch { /* Subscription state never depends on analytics. */ }
+}
+
 export class BillingPersistenceError extends Error {
   readonly code: string;
   readonly status: number;
@@ -144,7 +151,7 @@ function subscriptionStatement(db: D1DatabaseLike, userId: string, subscription:
   if (!ids.customerId || !ids.subscriptionId || !interval) return null;
   const status = billingStatus(subscription.status);
   const end = period.end ? period.end * 1000 : null;
-  const plan = status === "active" || status === "trialing" || (status === "canceled" && end !== null && end > now) ? "pro" : "free";
+  const plan: "free" | "pro" = status === "active" || status === "trialing" || (status === "canceled" && end !== null && end > now) ? "pro" : "free";
   return {
     plan,
     status,
@@ -161,9 +168,11 @@ async function persistTrustedSubscription(db: D1DatabaseLike, userId: string, su
   const mapped = subscriptionStatement(db, userId, subscription, config, now);
   if (!mapped) throw new BillingPersistenceError("The subscription does not match a configured Buddy AI Pro price.", "unknown_subscription_price", 409);
   const eventName = mapped.plan === "pro" ? "subscription_activated" : mapped.status === "canceled" || mapped.status === "expired" ? "subscription_canceled" : null;
+  const analyticsEventName = mapped.status === "expired" ? "subscription_expired" : eventName;
   const statements = [mapped.statement, ...extraStatements];
   if (eventName) statements.push(db.prepare(`INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at) VALUES (?, ?, ?, NULL, ?, NULL, NULL, ?, 'checkout_return', ?)`).bind(crypto.randomUUID(), `user:${userId}`, userId, eventName, mapped.plan, now));
   await db.batch(statements);
+  if (analyticsEventName) await safeBillingAnalytics(db, userId, analyticsEventName, mapped.plan, `billing:${userId}:${analyticsEventName}:${mapped.status}`, now);
   return mapped;
 }
 
@@ -214,6 +223,7 @@ export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id:
   ];
   if (checkoutSessionId) statements.push(db.prepare("UPDATE billing_checkout_requests SET status='completed',updated_at=? WHERE provider='stripe' AND provider_session_id=? AND user_id=?").bind(now, checkoutSessionId, userId));
   const eventName = mapped.plan === "pro" ? "subscription_activated" : mapped.status === "canceled" || mapped.status === "expired" ? "subscription_canceled" : null;
+  const analyticsEventName = mapped.status === "expired" ? "subscription_expired" : eventName;
   if (eventName) statements.push(db.prepare("INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at) VALUES (?,?,?,NULL,?,NULL,NULL,?,'checkout_return',?)").bind(crypto.randomUUID(), `user:${userId}`, userId, eventName, mapped.plan, now));
   statements.push(db.prepare("DELETE FROM usage_atomic_guards WHERE id=?").bind(guardId));
   try { await db.batch(statements); }
@@ -221,6 +231,7 @@ export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id:
     if (await db.prepare("SELECT 1 found FROM billing_webhook_events WHERE provider='stripe' AND provider_event_id=?").bind(event.id).first("found")) return { duplicate: true, status: "processed" };
     throw error;
   }
+  if (analyticsEventName) await safeBillingAnalytics(db, userId, analyticsEventName, mapped.plan, `billing-webhook:${event.id}:${analyticsEventName}`, now);
   return { duplicate: false, status: "processed", plan: mapped.plan };
 }
 

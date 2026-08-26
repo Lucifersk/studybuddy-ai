@@ -7,12 +7,22 @@ import { StudyPersistenceError, type D1DatabaseLike } from "./studyPersistence.t
 import type { AdaptiveCandidate, AdaptiveFeedback, AdaptivePerformance, AdaptiveQuestion, AdaptiveScopeType, AdaptiveSessionResponse, AdaptiveSummary } from "./adaptivePracticeTypes.ts";
 import type { GeneratedAdaptiveQuestion } from "./adaptiveQuestionProvider.ts";
 import { mistakeFailureStatement, mistakeSuccessStatement } from "./mistakeCapture.ts";
+import { questionCountBucket } from "./productAnalyticsSchema.ts";
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 type SourceRow = { id: string | null; title: string; source_text: string; source_type: "manual" | "pdf" | "lecture"; generation_settings_json: string | null; chapter_id: string | null; chapter_title: string | null; lecture_id: string | null; lecture_title: string | null };
 type SessionRow = { id: string; user_id: string; scope_type: AdaptiveScopeType; study_set_id: string | null; lecture_id: string | null; chapter_id: string | null; topic_key: string | null; target_question_count: number; starting_difficulty: Difficulty; status: "active" | "completed" | "abandoned"; plan_task_id: string | null; started_at: number; completed_at: number | null; updated_at: number };
 type BankRow = { id: string; source_question_id?: string | null; topic_key: string; topic_title: string; difficulty: Difficulty; question: string; options_json: string; correct_index: number; explanation: string; hint: string; study_set_id: string | null; lecture_id: string | null; chapter_id: string | null; used_count: number; last_used_at: number | null; unresolved_mistake_count?: number };
 type EventRow = { id: string; question_bank_id: string | null; topic_key: string; topic_title: string; difficulty: Difficulty; result: "correct" | "incorrect" | "skipped"; hint_used: number; selected_index: number | null; question_snapshot: string; options_json: string; correct_index: number; explanation: string; created_at: number };
+
+async function safeAdaptiveCompletion(db: D1DatabaseLike, userId: string, session: SessionRow, now: number) {
+  try {
+    const [{ trackServerEvent }, { actorForUser, resolveAuthenticatedPlan }] = await Promise.all([import("./productAnalyticsPersistence.ts"), import("./usagePersistence.ts")]);
+    const actor = actorForUser(userId, await resolveAuthenticatedPlan(db, userId, now));
+    const scopeType = session.scope_type === "study_set" || session.scope_type === "lecture" || session.scope_type === "chapter" ? session.scope_type : "general";
+    await trackServerEvent(db, actor, "adaptive_practice_completed", { scopeType, questionCountBucket: questionCountBucket(session.target_question_count), startingDifficulty: session.starting_difficulty, feature: "adaptive_practice" }, { dedupeKey: `adaptive:${session.id}:completed`, occurredAt: now });
+  } catch { /* Practice completion remains authoritative. */ }
+}
 export type AdaptiveGenerator = (args: { sourceContext: string; sourceType: SourceRow["source_type"]; topic: string; difficulty: Difficulty; count: number; sessionId: string }) => Promise<{ items: GeneratedAdaptiveQuestion[]; source: "ai" | "smart-fallback"; provider: string; model: string | null }>;
 
 function object(value: unknown) { if (!value || typeof value !== "object" || Array.isArray(value)) throw new StudyPersistenceError("Adaptive practice details are invalid.", 400); return value as Record<string, unknown>; }
@@ -141,7 +151,7 @@ export async function answerAdaptiveQuestion(db: D1DatabaseLike, userId: string,
   if (result === "correct") statements.push(mistakeSuccessStatement(db, userId, dedupeKey, now));
   else statements.push(mistakeFailureStatement(db, userId, { dedupeKey, studySetId: question.study_set_id, lectureId: question.lecture_id, chapterId: question.chapter_id, topicKey: question.topic_key, topicTitle: question.topic_title, sourceType: result === "skipped" ? "adaptive_skipped" : "adaptive_incorrect", prompt: question.question, userAnswer: result === "skipped" ? "Skipped" : options[selectedIndex as number] || null, correctAnswer: options[question.correct_index], explanation: question.explanation, difficulty: question.difficulty }, now));
   await db.batch(statements);
-  const rows = await eventRows(db, userId, sessionId); const completed = rows.length >= session.target_question_count; if (completed) { await db.prepare("UPDATE adaptive_practice_sessions SET status='completed',completed_at=?,updated_at=? WHERE id=? AND user_id=?").bind(now, now, sessionId, userId).run(); if (session.plan_task_id && session.study_set_id) await completeStudyPlanTaskForActivity(db, userId, session.plan_task_id, "adaptive_practice", session.study_set_id, now); }
+  const rows = await eventRows(db, userId, sessionId); const completed = rows.length >= session.target_question_count; if (completed) { await db.prepare("UPDATE adaptive_practice_sessions SET status='completed',completed_at=?,updated_at=? WHERE id=? AND user_id=?").bind(now, now, sessionId, userId).run(); if (session.plan_task_id && session.study_set_id) await completeStudyPlanTaskForActivity(db, userId, session.plan_task_id, "adaptive_practice", session.study_set_id, now); await safeAdaptiveCompletion(db, userId, session, now); }
   const feedback: AdaptiveFeedback = { result, correctIndex: question.correct_index, correctAnswer: options[question.correct_index], explanation: question.explanation, hintUsed };
   if (completed) return { session: { id: sessionId, scopeType: session.scope_type, targetQuestionCount: session.target_question_count, answeredCount: rows.length, startingDifficulty: session.starting_difficulty, currentDifficulty: currentDifficulty(session, rows), completed: true, planTaskId: session.plan_task_id }, question: null, feedback, summary: summary(rows) };
   const next = await getAdaptiveSession(db, userId, sessionId, now); return { ...next, feedback };

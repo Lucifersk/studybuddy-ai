@@ -128,6 +128,7 @@ export function BuddyApp({ user, signInPath, signOutPath }: Props) {
 
   useEffect(() => {
     trackProductEvent("onboarding_started");
+    if (!user) trackProductEvent("guest_started");
     const url = new URL(window.location.href);
     if (url.searchParams.get("new") === "1") {
       window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);

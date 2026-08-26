@@ -39,6 +39,8 @@ type Draft = { version: 1 | 2 | 3 | 4; title: string; rawTranscript: string; edi
 
 const DRAFT_KEY = "buddy-ai:lecture-auth-draft";
 
+function analyticsDuration(seconds: number) { return seconds < 300 ? "under_5m" as const : seconds < 900 ? "5_15m" as const : seconds < 1_800 ? "15_30m" as const : seconds < 3_600 ? "30_60m" as const : "60m_plus" as const; }
+
 function defaultTitle() {
   return `Lecture — ${new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }).format(new Date())}`;
 }
@@ -244,6 +246,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
       stopReasonRef.current = "finish";
       beginRecorder(stream, mime);
       setState("recording");
+      trackProductEvent("lecture_recording_started", { sourceType: "lecture" });
       trackProductEvent("first_source_added", { sourceType: "lecture" });
       trackProductEvent("first_study_session_started", { sourceType: "lecture", studyMode: "transcription" });
     } catch (caught) {
@@ -268,6 +271,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
     const recorder = recorderRef.current;
     if (!recorder || recorder.state === "inactive") return;
     setConfirmStop(false); setState("processing"); stopReasonRef.current = "finish"; recorder.stop();
+    trackProductEvent("lecture_recording_completed", { sourceType: "lecture", durationBucket: analyticsDuration(elapsedRef.current), success: true });
   }
   useEffect(() => { finishRecordingRef.current = finishRecording; });
 

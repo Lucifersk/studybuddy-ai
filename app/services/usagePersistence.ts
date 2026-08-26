@@ -8,6 +8,8 @@ import {
   planLabel,
   type PlanType,
 } from "../utils/planConfig.ts";
+import { trackServerEvent } from "./productAnalyticsPersistence.ts";
+import type { AnalyticsGenerationType, AnalyticsSourceType } from "./productAnalyticsTypes.ts";
 
 export type UsageActor = {
   actorKey: string;
@@ -37,6 +39,14 @@ type GenerationRequestRow = {
 
 type CounterRow = { used_count: number; reserved_count: number };
 type SubscriptionRow = { plan: "free" | "pro"; status: "active" | "trialing" | "past_due" | "canceled"; current_period_end: number | null };
+
+function analyticsSource(source: UsageSourceType): AnalyticsSourceType {
+  return source === "manual" ? "manual_notes" : source === "ocr" ? "ocr_pdf" : source;
+}
+
+function analyticsGeneration(type: GenerationRequestRow["generation_type"]): AnalyticsGenerationType {
+  return type === "lecture-notes" ? "lecture_notes" : type === "lecture-chapters" ? "lecture_chapters" : type;
+}
 
 export class UsagePersistenceError extends Error {
   readonly code: string;
@@ -300,6 +310,7 @@ export async function reserveGenerationRequest(db: D1DatabaseLike, actor: UsageA
 
   const reserved = await requestByClientId(db, actor.actorKey, metadata.generationRequestId);
   if (!reserved || reserved.status !== "reserved") throw new UsagePersistenceError("Generation could not be reserved.", "usage_unavailable", 503);
+  await trackServerEvent(db, actor, "generation_started", { sourceType: analyticsSource(reserved.source_type), generationType: analyticsGeneration(reserved.generation_type) }, { dedupeKey: `generation:${reserved.id}:started`, occurredAt: now });
   return reserved;
 }
 
@@ -378,6 +389,7 @@ export async function failGenerationRequest(db: D1DatabaseLike, actor: UsageActo
       WHERE actor_key=? AND usage_date=? AND changes()=1
     `).bind(now, actor.actorKey, current.usage_date)]),
   ]);
+  await trackServerEvent(db, actor, "generation_failed", { sourceType: analyticsSource(current.source_type), generationType: analyticsGeneration(current.generation_type), success: false, errorCategory: "unknown" }, { dedupeKey: `generation:${current.id}:failed`, occurredAt: now });
 }
 
 export async function completeGenerationRequest(db: D1DatabaseLike, actor: UsageActor, clientRequestId: string, now = Date.now()) {
@@ -419,5 +431,6 @@ export async function completeGenerationRequest(db: D1DatabaseLike, actor: Usage
       ON CONFLICT (request_id) DO NOTHING
     `).bind(now, current.id),
   ]);
+  await trackServerEvent(db, actor, "generation_completed", { sourceType: analyticsSource(current.source_type), generationType: analyticsGeneration(current.generation_type), success: true }, { dedupeKey: `generation:${current.id}:completed`, occurredAt: now });
   return { usage: await getUsageSummary(db, actor, now), duplicate: false };
 }

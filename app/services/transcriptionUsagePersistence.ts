@@ -8,6 +8,8 @@ import {
   planLabel,
 } from "../utils/planConfig.ts";
 import { UsagePersistenceError, type UsageActor, utcUsageDate } from "./usagePersistence.ts";
+import { trackServerEvent } from "./productAnalyticsPersistence.ts";
+import { durationBucket } from "./productAnalyticsSchema.ts";
 
 type RequestRow = {
   id: string;
@@ -194,6 +196,7 @@ export async function reserveTranscriptionRequest(db: D1DatabaseLike, actor: Usa
   }
   const row = await requestByClientId(db, actor.actorKey, metadata.transcriptionRequestId);
   if (!row || row.status !== "reserved") throw new UsagePersistenceError("Transcription could not be reserved.", "transcription_usage_unavailable", 503);
+  await trackServerEvent(db, actor, "transcription_started", { sourceType: "lecture", generationType: "transcription", durationBucket: durationBucket(row.total_duration_seconds) }, { dedupeKey: `transcription:${row.id}:started`, occurredAt: now });
   return row;
 }
 
@@ -234,6 +237,7 @@ export async function failTranscriptionRequest(db: D1DatabaseLike, actor: UsageA
     db.prepare(`UPDATE usage_daily_counters SET transcription_reserved_count = MAX(transcription_reserved_count - 1, 0), updated_at = ? WHERE actor_key = ? AND usage_date = ?`).bind(now, actor.actorKey, current.usage_date),
     db.prepare(`UPDATE usage_monthly_counters SET transcription_reserved_seconds = MAX(transcription_reserved_seconds - ?, 0), updated_at = ? WHERE actor_key = ? AND usage_month = ?`).bind(current.total_duration_seconds, now, actor.actorKey, current.usage_date.slice(0, 7)),
   ]);
+  await trackServerEvent(db, actor, "transcription_failed", { sourceType: "lecture", generationType: "transcription", durationBucket: durationBucket(current.total_duration_seconds), success: false, errorCategory: "transcription_error" }, { dedupeKey: `transcription:${current.id}:failed`, occurredAt: now });
 }
 
 export async function completeTranscriptionRequest(db: D1DatabaseLike, actor: UsageActor, clientRequestId: string, now = Date.now()) {
@@ -252,5 +256,6 @@ export async function completeTranscriptionRequest(db: D1DatabaseLike, actor: Us
       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
     `).bind(crypto.randomUUID(), actor.actorKey, actor.userId, actor.guestId, current.id, current.plan, current.segment_count, current.total_duration_seconds, current.total_audio_bytes, current.provider, current.model, now),
   ]);
+  await trackServerEvent(db, actor, "transcription_completed", { sourceType: "lecture", generationType: "transcription", durationBucket: durationBucket(current.total_duration_seconds), success: true }, { dedupeKey: `transcription:${current.id}:completed`, occurredAt: now });
   return { usage: await getTranscriptionUsageSummary(db, actor, now), duplicate: false };
 }

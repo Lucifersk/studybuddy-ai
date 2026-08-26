@@ -2,12 +2,25 @@ import { getLearningInsights } from "./learningAnalytics.ts";
 import { StudyPersistenceError, type D1DatabaseLike } from "./studyPersistence.ts";
 import type { PlannerDueGroup, PlannerTopic, StudyPlanData, StudyPlanDay, StudyPlanSource, StudyPlanTask, StudyPlanTaskStatus, StudyPlanTodaySummary, WeeklyAvailability } from "./studyPlanTypes.ts";
 import { buildStudyPlanDays, normalizeAvailability, planDaysBetween } from "../utils/studyPlanner.ts";
+import type { ProductAnalyticsEventName, SafeAnalyticsProperties } from "./productAnalyticsTypes.ts";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 type PlanRow = { id: string; title: string; mode: "exam" | "ongoing"; exam_date: string | null; status: "active" | "completed" | "archived"; default_daily_minutes: number; weekly_availability_json: string; selected_study_set_ids_json: string | null; created_at: number; updated_at: number };
 type DayRow = { id: string; plan_id: string; plan_date: string; available_minutes: number; status: "upcoming" | "in_progress" | "completed" | "missed"; created_at: number; updated_at: number };
 type TaskRow = { id: string; plan_day_id: string; task_type: StudyPlanTask["type"]; title: string; reason: string; estimated_minutes: number; priority: number; study_set_id: string | null; lecture_id: string | null; chapter_id: string | null; topic_key: string | null; status: StudyPlanTaskStatus; created_at: number; updated_at: number; completed_at: number | null };
+
+async function safePlanAnalytics(db: D1DatabaseLike, userId: string, eventName: ProductAnalyticsEventName, properties: SafeAnalyticsProperties, dedupeKey: string, now: number) {
+  try {
+    const [{ trackServerEvent }, { actorForUser, resolveAuthenticatedPlan }] = await Promise.all([import("./productAnalyticsPersistence.ts"), import("./usagePersistence.ts")]);
+    const actor = actorForUser(userId, await resolveAuthenticatedPlan(db, userId, now));
+    await trackServerEvent(db, actor, eventName, properties, { dedupeKey, occurredAt: now });
+  } catch { /* Study-plan state remains authoritative when analytics is unavailable. */ }
+}
+
+function dailyMinutesBucket(minutes: number): NonNullable<SafeAnalyticsProperties["dailyMinutesBucket"]> {
+  return minutes < 20 ? "under_20" : minutes < 40 ? "20_39" : minutes < 60 ? "40_59" : minutes < 90 ? "60_89" : "90_plus";
+}
 
 function objectValue(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new StudyPersistenceError("Study plan details must be an object.", 400);
@@ -111,6 +124,7 @@ export async function createStudyPlan(db: D1DatabaseLike, userId: string, raw: u
     db.prepare("INSERT INTO study_plans (id, user_id, title, mode, exam_date, status, default_daily_minutes, weekly_availability_json, selected_study_set_ids_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)").bind(planId, userId, input.title, input.mode, input.examDate, input.defaultDailyMinutes, JSON.stringify(input.weeklyAvailability), input.selectedStudySetIds ? JSON.stringify(input.selectedStudySetIds) : null, now, now),
   ]);
   await insertDraftDays(db, userId, planId, drafts, now);
+  await safePlanAnalytics(db, userId, "study_plan_created", { feature: "study_plan", dailyMinutesBucket: dailyMinutesBucket(input.defaultDailyMinutes) }, `study-plan:${planId}:created`, now);
   return { planId, replacedExisting: true };
 }
 
@@ -155,6 +169,7 @@ export async function updateStudyPlanTask(db: D1DatabaseLike, userId: string, ta
   await db.prepare("UPDATE study_plan_tasks SET status = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(status, status === "completed" ? now : null, now, taskId, userId).run();
   const remaining = await db.prepare("SELECT COUNT(*) count FROM study_plan_tasks WHERE plan_day_id = ? AND user_id = ? AND status = 'pending'").bind(task.plan_day_id, userId).first<{ count: number }>();
   await db.prepare("UPDATE study_plan_days SET status = ?, updated_at = ? WHERE id = ? AND user_id = ?").bind(Number(remaining?.count || 0) === 0 ? "completed" : "in_progress", now, task.plan_day_id, userId).run();
+  if (status === "completed") await safePlanAnalytics(db, userId, "study_plan_task_completed", { feature: "study_plan" }, `study-plan-task:${taskId}:completed`, now);
   return { taskId, status };
 }
 
@@ -208,6 +223,7 @@ export async function rebalanceStudyPlan(db: D1DatabaseLike, userId: string, tod
     const preserved = await db.prepare("SELECT * FROM study_plan_tasks WHERE plan_day_id = ? AND plan_id = ? AND user_id = ? AND status IN ('completed','skipped','unavailable')").bind(dayId, plan.id, userId).all<TaskRow>();
     await appendDraftTasks(db, userId, plan.id, dayId, draft, now, preserved.results);
   }
+  await safePlanAnalytics(db, userId, "study_plan_rebalanced", { feature: "study_plan" }, `study-plan:${plan.id}:rebalanced:${now}`, now);
   return { planId: plan.id, rebalanced: true };
 }
 
