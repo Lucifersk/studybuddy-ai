@@ -23,12 +23,12 @@ async function render(identity, path = "/") {
 }
 
 test("server-renders the Buddy AI study workspace", async () => {
-  const response = await render();
+  const response = await render(undefined, "/start");
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>Buddy AI — Turn notes into study superpowers<\/title>/i);
+  assert.match(html, /<title>Buddy AI — Turn notes into active recall<\/title>/i);
   assert.match(html, /aria-label="Buddy AI home"/i);
   assert.match(html, /PDF only · 5 MB and 30 pages on your plan/i);
   assert.match(html, /Generate Flashcards/i);
@@ -41,7 +41,7 @@ test("server-renders the Buddy AI study workspace", async () => {
 
 test("server-renders the authenticated account state without a client-side auth flash", async () => {
   const identity = { userId: "user_stable_123", email: "learner@example.com" };
-  for (const response of [await render(identity), await render(identity)]) {
+  for (const response of [await render(identity, "/start"), await render(identity, "/start")]) {
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, /Signed in as learner@example\.com/i);
@@ -223,7 +223,7 @@ test("wires Phase 2I exports to secured loaded decks without AI or scheduling ch
 
 test("keeps auth identity server-side and preserves local study state across auth redirects", async () => {
   const [page, auth, app] = await Promise.all([
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/start/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/chatgpt-auth.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/components/BuddyApp.tsx", import.meta.url), "utf8"),
   ]);

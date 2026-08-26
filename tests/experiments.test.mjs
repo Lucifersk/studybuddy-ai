@@ -120,7 +120,7 @@ test("migration, UI, and documentation preserve a draft-gated initial launch", a
   const [migration, input, page, docs, baseline] = await Promise.all([
     readFile(new URL("../drizzle/0022_naive_umar.sql", import.meta.url), "utf8"),
     readFile(new URL("../app/components/InputScreen.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../app/start/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../docs/experiments/README.md", import.meta.url), "utf8"),
     readFile(new URL("../docs/experiments/baseline.md", import.meta.url), "utf8"),
   ]);

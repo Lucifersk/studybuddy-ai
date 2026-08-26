@@ -150,6 +150,13 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
       }, 0);
       return () => window.clearTimeout(sampleTimer);
     }
+    const requestedSource = url.searchParams.get("start");
+    if (requestedSource === "pdf" || requestedSource === "notes") {
+      url.searchParams.delete("start");
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      const sourceTimer = window.setTimeout(() => setSourceType(requestedSource === "pdf" ? "pdf" : "manual"), 0);
+      return () => window.clearTimeout(sourceTimer);
+    }
     const raw = window.sessionStorage.getItem(AUTH_STUDY_SESSION_KEY);
     window.sessionStorage.removeItem(AUTH_STUDY_SESSION_KEY);
     if (!raw) return;

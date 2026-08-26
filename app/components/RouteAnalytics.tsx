@@ -7,6 +7,7 @@ import { trackProductEvent } from "../utils/productAnalytics";
 
 function pageName(pathname: string): AnalyticsPageName | null {
   if (pathname === "/") return "landing";
+  if (pathname === "/start") return "new_study";
   if (pathname === "/dashboard") return "dashboard";
   if (pathname === "/lecture/new") return "new_study";
   if (pathname.startsWith("/lecture/")) return "lecture_workspace";

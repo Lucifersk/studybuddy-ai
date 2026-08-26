@@ -11,6 +11,7 @@ export const PRODUCT_ANALYTICS_EVENTS = [
   "pricing_viewed", "upgrade_clicked", "checkout_started", "checkout_returned", "subscription_activated", "subscription_canceled", "subscription_expired", "limit_warning_shown", "limit_reached", "upgrade_cta_clicked", "plan_comparison_viewed",
   "referral_link_copied", "referral_link_shared", "referral_visit", "referral_signup", "referral_first_value", "referral_qualified", "referral_reward_granted",
   "reminder_eligible", "reminder_sent", "reminder_suppressed", "reminder_opened", "notification_settings_updated", "email_reminders_enabled", "email_reminders_disabled", "experiment_exposed", "page_load", "app_error",
+  "marketing_page_viewed", "marketing_cta_clicked", "seo_tool_page_viewed", "public_share_viewed", "public_share_cta_clicked", "share_created", "share_revoked",
 ] as const;
 
 export type ProductAnalyticsEventName = typeof PRODUCT_ANALYTICS_EVENTS[number];
@@ -45,7 +46,13 @@ export type SafeAnalyticsProperties = {
   daysUntilExamBucket?: "0_3" | "4_7" | "8_14" | "15_30" | "31_plus";
   dailyMinutesBucket?: "under_20" | "20_39" | "40_59" | "60_89" | "90_plus";
   eventContext?: AnalyticsEventContext;
-  feature?: "lecture_recording" | "ask_buddy" | "spaced_repetition" | "study_plan" | "adaptive_practice" | "mistake_notebook";
+  feature?: "lecture_recording" | "ask_buddy" | "spaced_repetition" | "study_plan" | "adaptive_practice" | "mistake_notebook" | "public_sharing";
+  marketingPageKey?: string;
+  marketingCta?: string;
+  acquisitionSource?: "direct" | "search" | "referral" | "campaign";
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
   experimentId?: string;
   variant?: string;
   experimentSurface?: AnalyticsExperimentSurface;

@@ -103,3 +103,18 @@ export async function deleteStudySetRequest(id: string) {
     throw new PersistenceRequestError(body.error || "We couldn't delete this study set.", response.status);
   }
 }
+
+export type PublicShareStatus = { active: boolean; publicPath: string | null; createdAt: number | null };
+
+export async function loadPublicShareStatusRequest(id: string) {
+  return responseJson<PublicShareStatus>(await fetch(`/api/study-sets/${encodeURIComponent(id)}/share`, { cache: "no-store" }));
+}
+
+export async function createPublicShareRequest(id: string) {
+  return responseJson<PublicShareStatus>(await fetch(`/api/study-sets/${encodeURIComponent(id)}/share`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmPublic: true }) }));
+}
+
+export async function revokePublicShareRequest(id: string) {
+  const response = await fetch(`/api/study-sets/${encodeURIComponent(id)}/share`, { method: "DELETE" });
+  if (!response.ok) await responseJson(response);
+}

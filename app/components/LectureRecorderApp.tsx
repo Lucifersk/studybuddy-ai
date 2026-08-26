@@ -361,7 +361,7 @@ export function LectureRecorderApp({ user, signInPath, signOutPath }: Props) {
             </div>
           )}
           {state === "transcribing" && <div className="transcription-progress" aria-label="Transcription progress"><span style={{ width: `${progress.total ? progress.current / progress.total * 100 : 0}%` }} /></div>}
-          {error && <div className="lecture-error" role="alert"><b>Something went wrong</b><p>{error}</p>{/microphone permission|access a microphone/i.test(error) && <p className="lecture-alternatives">No microphone? <Link href="/?start=pdf">Upload a PDF</Link> or <Link href="/?start=notes">paste notes</Link> instead.</p>}</div>}
+          {error && <div className="lecture-error" role="alert"><b>Something went wrong</b><p>{error}</p>{/microphone permission|access a microphone/i.test(error) && <p className="lecture-alternatives">No microphone? <Link href="/start?start=pdf">Upload a PDF</Link> or <Link href="/start?start=notes">paste notes</Link> instead.</p>}</div>}
           {notice && <div className="lecture-notice" role="status">✓ {notice}</div>}
         </section>
 

@@ -273,6 +273,31 @@ export const flashcards = sqliteTable("flashcards", {
   uniqueIndex("flashcards_set_position_unique").on(table.studySetId, table.position),
 ]);
 
+export const publicStudySetShares = sqliteTable("public_study_set_shares", {
+  id: text("id").primaryKey(),
+  ownerUserId: text("owner_user_id").notNull(),
+  studySetId: text("study_set_id").notNull().references(() => studySets.id, { onDelete: "cascade" }),
+  publicSlug: text("public_slug").notNull(),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+  revokedAt: integer("revoked_at"),
+}, (table) => [
+  uniqueIndex("public_shares_slug_unique").on(table.publicSlug),
+  uniqueIndex("public_shares_owner_set_unique").on(table.ownerUserId, table.studySetId),
+  index("public_shares_set_active_idx").on(table.studySetId, table.isActive),
+]);
+
+export const publicShareRateWindows = sqliteTable("public_share_rate_windows", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(1),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("public_share_rate_user_window_unique").on(table.userId, table.windowStart),
+]);
+
 export const flashcardReviewStates = sqliteTable("flashcard_review_states", {
   flashcardId: text("flashcard_id").primaryKey().references(() => flashcards.id, { onDelete: "cascade" }),
   userId: text("user_id").notNull(),

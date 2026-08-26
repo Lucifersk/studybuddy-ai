@@ -3,46 +3,19 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
 import { RouteAnalytics } from "./components/RouteAnalytics";
+import { OG_IMAGE, PUBLIC_ORIGIN } from "./utils/seo";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export async function generateMetadata(): Promise<Metadata> {
-  const requestHeaders = await headers();
-  const host = requestHeaders.get("host") || "localhost:3000";
-  const protocol = host.includes("localhost") ? "http" : "https";
-  const image = `${protocol}://${host}/og.png`;
-  const title = "Buddy AI — Turn notes into study superpowers";
-  const description = "Generate focused flashcards and quizzes from your notes or PDFs in seconds.";
-  return {
-    title,
-    description,
-    icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" },
-    openGraph: { title, description, type: "website", images: [{ url: image, width: 1792, height: 896, alt: "Buddy AI turns notes into flashcards and quizzes" }] },
-    twitter: { card: "summary_large_image", title, description, images: [image] },
-  };
+  const host = ((await headers()).get("host") || "").toLowerCase();
+  const productionHost = new URL(PUBLIC_ORIGIN).host;
+  const title = "Buddy AI — Turn notes into active recall";
+  const description = "Create focused flashcards, quizzes and review sessions from your notes, PDFs and lectures.";
+  return { metadataBase: new URL(PUBLIC_ORIGIN), title, description, icons: { icon: "/favicon.svg", shortcut: "/favicon.svg" }, robots: host === productionHost ? { index: true, follow: true } : { index: false, follow: false, nocache: true }, alternates: { canonical: PUBLIC_ORIGIN }, openGraph: { title, description, type: "website", url: PUBLIC_ORIGIN, siteName: "Buddy AI", images: [{ url: OG_IMAGE, width: 1792, height: 896, alt: "Buddy AI study tools" }] }, twitter: { card: "summary_large_image", title, description, images: [OG_IMAGE] } };
 }
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <html lang="en">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        <RouteAnalytics />
-        {children}
-      </body>
-    </html>
-  );
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="en"><body className={`${geistSans.variable} ${geistMono.variable} antialiased`}><RouteAnalytics />{children}</body></html>;
 }

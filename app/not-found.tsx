@@ -1,13 +1,6 @@
-/* eslint-disable @next/next/no-html-link-for-pages -- Recovery uses reliable full-page navigation. */
+import Link from "next/link";
+import { MarketingShell } from "./components/MarketingShell";
+
 export default function NotFound() {
-  return (
-    <main className="app-shell recovery-shell">
-      <section className="recovery-card">
-        <span aria-hidden="true">?</span>
-        <h1>This page could not be found.</h1>
-        <p>The link may be outdated, or the saved item may have been deleted. Your other Buddy AI data is safe.</p>
-        <div><a className="primary-button link-button" href="/dashboard">Open Dashboard</a><a className="secondary-button link-button" href="/">New Study</a></div>
-      </section>
-    </main>
-  );
+  return <MarketingShell><section className="public-hero not-found-public"><span className="public-eyebrow">404 · Page unavailable</span><h1>That page is not here.</h1><p>The link may be outdated, mistyped or connected to something that is no longer available.</p><div className="public-cta-row"><Link className="marketing-button" href="/">Buddy AI Home</Link><Link className="marketing-button secondary" href="/study-tools">Explore Study Tools</Link></div></section></MarketingShell>;
 }

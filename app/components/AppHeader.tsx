@@ -34,7 +34,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
               <a className={active === "plan" ? "active" : ""} href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</a>
               <a className={active === "invite" ? "active" : ""} href="/invite" onClick={onNavigate} aria-current={active === "invite" ? "page" : undefined}>Invite</a>
               <a className={active === "settings" ? "active" : ""} href="/settings/notifications" onClick={onNavigate} aria-current={active === "settings" ? "page" : undefined}>Settings</a>
-              <a href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
+              <a href="/start?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
             </div>
             <details className="mobile-nav">
               <summary aria-label="Open navigation menu">Menu</summary>
@@ -46,7 +46,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
                 <a href="/study-plan" onClick={onNavigate} aria-current={active === "plan" ? "page" : undefined}>Study Plan</a>
                 <a href="/invite" onClick={onNavigate} aria-current={active === "invite" ? "page" : undefined}>Invite friends</a>
                 <a href="/settings/notifications" onClick={onNavigate} aria-current={active === "settings" ? "page" : undefined}>Notification Settings</a>
-                <a href="/?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
+                <a href="/start?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
                 <a href="/pricing" onClick={onNavigate}>Pricing</a>
               </div>
             </details>

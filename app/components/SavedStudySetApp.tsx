@@ -11,6 +11,7 @@ import { FlashcardExportMenu } from "./FlashcardExportMenu";
 import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
 import { StudySetActions } from "./StudySetActions";
+import { PublicShareControls } from "./PublicShareControls";
 
 type Props = { studySetId: string; initialAttemptId: string | null; planTaskId?: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
 type Screen = "detail" | "flashcards" | "quiz" | "results";
@@ -124,13 +125,14 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, planTaskId = nu
               {studySet.latestAttempt && <a className="text-link" href={`/study/${encodeURIComponent(studySetId)}?attempt=${encodeURIComponent(studySet.latestAttempt.id)}`}>View latest result</a>}
             </div>
             <div className="detail-management"><span>Manage this study set</span><StudySetActions variant="buttons" studySetId={studySetId} title={studySet.studySet.title} signInPath={signInPath} onRenamed={renamed} onDeleted={() => window.location.assign("/dashboard?deleted=1")} /></div>
+            {studySet.flashcards.length > 0 && <PublicShareControls studySetId={studySetId} title={studySet.studySet.title} signInPath={signInPath} />}
           </div>
         </section>
       )}
 
       {!loading && !error && screen === "flashcards" && studySet && <FlashcardScreen cards={studySet.flashcards} onStartOver={backToSet} startOverLabel="Back to set" />}
       {!loading && !error && screen === "quiz" && studySet && <QuizScreen key={quizRun} questions={studySet.quiz} onComplete={completeQuiz} onStartOver={backToSet} startOverLabel="Back to set" />}
-      {!loading && !error && screen === "results" && resultQuestions.length > 0 && <ResultsScreen questions={resultQuestions} answers={answers} onRetry={retryQuiz} onNewNotes={() => window.location.assign(studySet?.studySet.lectureId ? `/lecture/${encodeURIComponent(studySet.studySet.lectureId)}` : "/?new=1")} onBackToSet={backToSet} persistenceMessage={history ? `Completed ${displayDate(history.attempt.completedAt)} · ${history.attempt.score} of ${history.attempt.totalQuestions} correct` : attemptMessage} persistenceWarning={attemptWarning} />}
+      {!loading && !error && screen === "results" && resultQuestions.length > 0 && <ResultsScreen questions={resultQuestions} answers={answers} onRetry={retryQuiz} onNewNotes={() => window.location.assign(studySet?.studySet.lectureId ? `/lecture/${encodeURIComponent(studySet.studySet.lectureId)}` : "/start?new=1")} onBackToSet={backToSet} persistenceMessage={history ? `Completed ${displayDate(history.attempt.completedAt)} · ${history.attempt.score} of ${history.attempt.totalQuestions} correct` : attemptMessage} persistenceWarning={attemptWarning} />}
     </main>
   );
 }

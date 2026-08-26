@@ -37,6 +37,34 @@ function disabled() {
 }
 
 const EXPOSURE_KEYS = new Set<string>();
+const ACQUISITION_KEY = "buddy-ai:acquisition-v1";
+const ACQUISITION_TTL = 7 * 24 * 60 * 60 * 1000;
+
+function safeCampaignValue(value: string | null) {
+  if (!value) return undefined;
+  const clean = value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 64);
+  return clean || undefined;
+}
+
+function acquisitionContext(): Pick<SafeAnalyticsProperties, "acquisitionSource" | "utmSource" | "utmMedium" | "utmCampaign"> {
+  if (typeof window === "undefined") return {};
+  try {
+    const query = new URLSearchParams(window.location.search);
+    const incoming = { utmSource: safeCampaignValue(query.get("utm_source")), utmMedium: safeCampaignValue(query.get("utm_medium")), utmCampaign: safeCampaignValue(query.get("utm_campaign")) };
+    const hasCampaign = Boolean(incoming.utmSource || incoming.utmMedium || incoming.utmCampaign);
+    if (hasCampaign) {
+      const saved = { ...incoming, acquisitionSource: "campaign" as const, expiresAt: Date.now() + ACQUISITION_TTL };
+      localStorage.setItem(ACQUISITION_KEY, JSON.stringify(saved));
+      return saved;
+    }
+    const stored = JSON.parse(localStorage.getItem(ACQUISITION_KEY) || "null") as (Pick<SafeAnalyticsProperties, "acquisitionSource" | "utmSource" | "utmMedium" | "utmCampaign"> & { expiresAt?: number }) | null;
+    if (stored?.expiresAt && stored.expiresAt > Date.now()) return { acquisitionSource: stored.acquisitionSource, utmSource: stored.utmSource, utmMedium: stored.utmMedium, utmCampaign: stored.utmCampaign };
+    if (stored) localStorage.removeItem(ACQUISITION_KEY);
+    const referrer = document.referrer ? new URL(document.referrer) : null;
+    if (!referrer || referrer.origin === window.location.origin) return { acquisitionSource: "direct" };
+    return { acquisitionSource: /(^|\.)google\.|(^|\.)bing\.|(^|\.)duckduckgo\./i.test(referrer.hostname) ? "search" : "referral" };
+  } catch { return { acquisitionSource: "direct" }; }
+}
 
 function deviceType(): SafeAnalyticsProperties["deviceType"] {
   if (typeof window === "undefined") return undefined;
@@ -49,7 +77,9 @@ export function trackProductEvent(eventName: TrackableProductEventName, metadata
     ? metadata.studyMode === "flashcards" ? "flashcard_session_completed" : "study_session_completed"
     : LEGACY_MAP[eventName] ?? eventName as ProductAnalyticsEventName;
   if (TRUSTED_SERVER_EVENTS.has(canonicalName)) return;
+  const marketing = canonicalName.startsWith("marketing_") || canonicalName.startsWith("seo_tool_") || canonicalName.startsWith("public_share_") ? acquisitionContext() : {};
   const properties: SafeAnalyticsProperties = {
+    ...marketing,
     ...metadata,
     sourceType: canonicalSource(metadata.sourceType),
     generationType: metadata.generationType ?? generationType(metadata.studyMode),

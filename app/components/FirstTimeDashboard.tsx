@@ -60,14 +60,14 @@ export function FirstTimeDashboard({ user, onboarding, hasSession, onDismiss, on
         <h1 id="first-time-heading">{title}</h1>
         <p>{description}</p>
 
-        {hasSession && <a className="continue-first-session" href="/">Continue your study session <span aria-hidden="true">→</span></a>}
+        {hasSession && <a className="continue-first-session" href="/start">Continue your study session <span aria-hidden="true">→</span></a>}
 
         <div className="onboarding-actions" aria-label="Choose your study material">
-          <a href="/?start=pdf" aria-label="Upload a PDF to create study material"><span className="onboarding-action-icon pdf" aria-hidden="true">PDF</span><b>Upload PDF</b><small>Turn a document into study tools</small><i aria-hidden="true">→</i></a>
-          <a href="/?start=notes" aria-label="Paste notes to create flashcards or a quiz"><span className="onboarding-action-icon notes" aria-hidden="true">Aa</span><b>Paste Notes</b><small>Create flashcards and quizzes</small><i aria-hidden="true">→</i></a>
+          <a href="/start?start=pdf" aria-label="Upload a PDF to create study material"><span className="onboarding-action-icon pdf" aria-hidden="true">PDF</span><b>Upload PDF</b><small>Turn a document into study tools</small><i aria-hidden="true">→</i></a>
+          <a href="/start?start=notes" aria-label="Paste notes to create flashcards or a quiz"><span className="onboarding-action-icon notes" aria-hidden="true">Aa</span><b>Paste Notes</b><small>Create flashcards and quizzes</small><i aria-hidden="true">→</i></a>
           <a href="/lecture/new" aria-label="Record and transcribe a lecture"><span className="onboarding-action-icon lecture" aria-hidden="true">●</span><b>Record Lecture</b><small>Transcribe and study lectures</small><i aria-hidden="true">→</i></a>
         </div>
-        <a className="sample-study-link" href="/?sample=1"><span aria-hidden="true">✦</span><b>Try with Sample Notes</b><small>No personal material needed</small></a>
+        <a className="sample-study-link" href="/start?sample=1"><span aria-hidden="true">✦</span><b>Try with Sample Notes</b><small>No personal material needed</small></a>
 
         <div className="how-buddy-works" aria-labelledby="how-buddy-heading">
           <h2 id="how-buddy-heading">How Buddy AI works</h2>
