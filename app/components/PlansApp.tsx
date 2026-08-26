@@ -35,7 +35,7 @@ function UsageRow({ label, used, limit, suffix, reset }: { label: string; used: 
 
 function signInForUpgrade(interval: BillingInterval, source: UpgradeSource, returnTo: string) {
   const query = new URLSearchParams({ billing: interval, source, returnTo, checkout: "resume" });
-  return `/signin-with-chatgpt?return_to=${encodeURIComponent(`/pricing?${query}`)}`;
+  return `/auth/start?return_to=${encodeURIComponent(`/pricing?${query}`)}`;
 }
 
 export function PlansApp({ user, signInPath, signOutPath, pricing, initialInterval = "monthly", upgradeSource = "pricing_page", returnTo = "/dashboard", checkoutCanceled = false, portalReturned = false, resumeCheckout = false }: Props) {

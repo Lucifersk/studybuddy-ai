@@ -43,7 +43,7 @@ test("public marketing login enters the real ChatGPT auth flow", async () => {
   const response = await render(undefined, "/");
   assert.equal(response.status, 200);
   const html = await response.text();
-  assert.match(html, /<a href="\/signin-with-chatgpt\?return_to=%2Fdashboard" class="marketing-login">Log in<\/a>/i);
+  assert.match(html, /<a href="\/auth\/start\?return_to=%2Fdashboard" class="marketing-login">Log in<\/a>/i);
   assert.match(html, /<a href="\/start\?source=homepage" class="marketing-button" data-marketing-cta="start_free">/i);
 });
 
@@ -117,7 +117,7 @@ test("protects and wires Phase 3I Smart Review and Mistake Notebook", async () =
 test("protects dashboard routes and server-renders authenticated navigation without private dashboard data", async () => {
   const guest = await render(undefined, "/dashboard");
   assert.ok([302, 303, 307, 308].includes(guest.status));
-  assert.match(guest.headers.get("location") ?? "", /^\/signin-with-chatgpt\?return_to=%2Fdashboard/);
+  assert.match(guest.headers.get("location") ?? "", /^\/auth\/start\?return_to=%2Fdashboard/);
 
   const identity = { userId: "dashboard_user_123", email: "student@example.com" };
   const dashboard = await render(identity, "/dashboard");
@@ -134,7 +134,7 @@ test("protects dashboard routes and server-renders authenticated navigation with
 
   const guestReview = await render(undefined, "/review");
   assert.ok([302, 303, 307, 308].includes(guestReview.status));
-  assert.match(guestReview.headers.get("location") ?? "", /^\/signin-with-chatgpt\?return_to=%2Freview/);
+  assert.match(guestReview.headers.get("location") ?? "", /^\/auth\/start\?return_to=%2Freview/);
   const review = await render(identity, "/review");
   assert.equal(review.status, 200);
   assert.match(await review.text(), /Loading today’s review/i);

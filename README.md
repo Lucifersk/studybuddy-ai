@@ -69,7 +69,9 @@ optional or required ChatGPT sign-in:
 - Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
   anonymous visitors through Sign in with ChatGPT.
 - Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
+  browser links or actions. Sign-in links pass through `/auth/start`: deployed
+  requests continue to the dispatch-owned route, while local development opens
+  the deployed Site because localhost cannot host the ChatGPT OAuth callback.
 - Pass a same-origin relative `returnTo` path for the destination after sign-in
   or sign-out. The helper validates and safely encodes it.
 - Mark protected pages with `export const dynamic = "force-dynamic"` because
