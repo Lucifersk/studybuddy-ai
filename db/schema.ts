@@ -759,6 +759,7 @@ export const subscriptions = sqliteTable("subscriptions", {
   cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull().default(false),
   currentPeriodStart: integer("current_period_start"),
   currentPeriodEnd: integer("current_period_end"),
+  providerStateUpdatedAt: integer("provider_state_updated_at").notNull().default(0),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, (table) => [
@@ -786,6 +787,17 @@ export const billingCheckoutRequests = sqliteTable("billing_checkout_requests", 
   index("billing_checkout_user_created_idx").on(table.userId, table.createdAt),
 ]);
 
+export const billingCheckoutRateWindows = sqliteTable("billing_checkout_rate_windows", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  windowStart: integer("window_start").notNull(),
+  requestCount: integer("request_count").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  uniqueIndex("billing_checkout_rate_user_window_unique").on(table.userId, table.windowStart),
+  index("billing_checkout_rate_updated_idx").on(table.updatedAt),
+]);
+
 export const billingWebhookEvents = sqliteTable("billing_webhook_events", {
   id: text("id").primaryKey(),
   provider: text("provider").notNull(),
@@ -793,6 +805,7 @@ export const billingWebhookEvents = sqliteTable("billing_webhook_events", {
   eventType: text("event_type").notNull(),
   userId: text("user_id"),
   status: text("status", { enum: ["processed", "ignored"] }).notNull(),
+  providerEventCreatedAt: integer("provider_event_created_at").notNull().default(0),
   createdAt: integer("created_at").notNull(),
 }, (table) => [
   uniqueIndex("billing_webhook_provider_event_unique").on(table.provider, table.providerEventId),

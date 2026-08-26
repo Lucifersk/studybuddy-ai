@@ -12,7 +12,12 @@ function bool(value: string | number | null | undefined, fallback: boolean) { re
 function cleanOffset(value: number) { return Number.isFinite(value) ? Math.max(-840, Math.min(840, Math.trunc(value))) : 0; }
 
 export function emailProviderConfigured(environment: Record<string, string | undefined> = process.env) {
-  return Boolean(environment.RESEND_API_KEY?.trim() && environment.BUDDY_REMINDER_FROM_EMAIL?.trim() && environment.BUDDY_APP_URL?.trim());
+  const appUrl = environment.BUDDY_APP_URL?.trim();
+  const from = environment.BUDDY_REMINDER_FROM_EMAIL?.trim();
+  const schedulerSecret = environment.REMINDER_JOB_SECRET?.trim();
+  let secureOrigin = false;
+  try { secureOrigin = Boolean(appUrl && new URL(appUrl).protocol === "https:"); } catch { /* Invalid origins keep email disabled. */ }
+  return Boolean(environment.RESEND_API_KEY?.trim() && from && /<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>$|^[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+$/.test(from) && secureOrigin && schedulerSecret && schedulerSecret.length >= 24);
 }
 
 function preferencesFromRow(row: PreferenceRow | null): NotificationPreferences {

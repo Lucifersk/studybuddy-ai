@@ -1,7 +1,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { chatGPTSignInPath } from "../chatgpt-auth";
 
 export function MarketingShell({ children, signedIn = false }: { children: ReactNode; signedIn?: boolean }) {
+  const loginHref = signedIn ? "/dashboard" : chatGPTSignInPath("/dashboard");
   return (
     <main className="marketing-shell">
       <nav className="marketing-nav" aria-label="Main navigation">
@@ -12,7 +14,7 @@ export function MarketingShell({ children, signedIn = false }: { children: React
           <Link href="/pricing">Pricing</Link>
         </div>
         <div className="marketing-actions">
-          <Link className="marketing-login" href={signedIn ? "/dashboard" : "/start"}>{signedIn ? "Dashboard" : "Log in"}</Link>
+          <Link className="marketing-login" href={loginHref}>{signedIn ? "Dashboard" : "Log in"}</Link>
           <Link className="marketing-button small" href={signedIn ? "/dashboard" : "/start"} data-marketing-cta="start_free">{signedIn ? "Open Buddy" : "Start Free"}</Link>
         </div>
       </nav>
@@ -26,4 +28,3 @@ export function MarketingShell({ children, signedIn = false }: { children: React
     </main>
   );
 }
-

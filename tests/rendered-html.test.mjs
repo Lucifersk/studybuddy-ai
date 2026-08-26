@@ -39,6 +39,14 @@ test("server-renders the Buddy AI study workspace", async () => {
   assert.doesNotMatch(html, /StudyBuddy AI/i);
 });
 
+test("public marketing login enters the real ChatGPT auth flow", async () => {
+  const response = await render(undefined, "/");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /<a href="\/signin-with-chatgpt\?return_to=%2Fdashboard" class="marketing-login">Log in<\/a>/i);
+  assert.match(html, /<a href="\/start\?source=homepage" class="marketing-button" data-marketing-cta="start_free">/i);
+});
+
 test("server-renders the authenticated account state without a client-side auth flash", async () => {
   const identity = { userId: "user_stable_123", email: "learner@example.com" };
   for (const response of [await render(identity, "/start"), await render(identity, "/start")]) {

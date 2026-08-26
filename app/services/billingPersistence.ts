@@ -28,10 +28,12 @@ type SubscriptionRow = {
   cancel_at_period_end: number;
   current_period_start: number | null;
   current_period_end: number | null;
+  provider_state_updated_at: number;
 };
 
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
 const PROVIDER_ID = /^[A-Za-z0-9_:-]{1,255}$/;
+export const CHECKOUT_RATE_LIMIT = { requests: 6, windowMs: 10 * 60_000 } as const;
 const UPGRADE_SOURCES = new Set<UpgradeSource>(["pricing_page", "account_page", "generation_limit", "tutor_limit", "transcription_limit", "lecture_limit", "pdf_limit", "adaptive_limit", "dashboard"]);
 
 async function safeBillingAnalytics(db: D1DatabaseLike, userId: string, eventName: "subscription_activated" | "subscription_canceled" | "subscription_expired", plan: "free" | "pro", dedupeKey: string, now: number) {
@@ -77,7 +79,7 @@ export function parseCheckoutInput(raw: unknown) {
 }
 
 async function subscriptionRow(db: D1DatabaseLike, userId: string) {
-  return db.prepare(`SELECT user_id,plan,status,provider,provider_customer_id,provider_subscription_id,price_id,billing_interval,cancel_at_period_end,current_period_start,current_period_end FROM subscriptions WHERE user_id=?`).bind(userId).first<SubscriptionRow>();
+  return db.prepare(`SELECT user_id,plan,status,provider,provider_customer_id,provider_subscription_id,price_id,billing_interval,cancel_at_period_end,current_period_start,current_period_end,provider_state_updated_at FROM subscriptions WHERE user_id=?`).bind(userId).first<SubscriptionRow>();
 }
 
 export async function getBillingAccount(db: D1DatabaseLike, userId: string, now = Date.now()) {
@@ -97,6 +99,7 @@ export async function reserveCheckoutRequest(db: D1DatabaseLike, userId: string,
   const existing = await db.prepare(`SELECT id,status,provider_session_id,checkout_url,billing_interval,source,return_path FROM billing_checkout_requests WHERE user_id=? AND client_request_id=?`).bind(userId, input.clientRequestId).first<CheckoutRow>();
   if (existing?.status === "open" && existing.checkout_url) return { ...existing, duplicate: true };
   if (existing?.status === "creating") throw new BillingPersistenceError("Secure checkout is already being prepared.", "checkout_in_progress", 409);
+  await enforceCheckoutRateLimit(db, userId, now);
   const id = existing?.id || crypto.randomUUID();
   const result = existing
     ? await db.prepare(`UPDATE billing_checkout_requests SET billing_interval=?,source=?,return_path=?,status='creating',provider_session_id=NULL,checkout_url=NULL,updated_at=? WHERE id=? AND status='expired'`).bind(input.billingInterval, input.source, input.returnTo, now, id).run()
@@ -107,6 +110,20 @@ export async function reserveCheckoutRequest(db: D1DatabaseLike, userId: string,
     throw new BillingPersistenceError("Secure checkout is already being prepared.", "checkout_in_progress", 409);
   }
   return { id, status: "creating" as const, provider_session_id: null, checkout_url: null, billing_interval: input.billingInterval, source: input.source, return_path: input.returnTo, duplicate: false };
+}
+
+async function enforceCheckoutRateLimit(db: D1DatabaseLike, userId: string, now: number) {
+  const windowStart = Math.floor(now / CHECKOUT_RATE_LIMIT.windowMs) * CHECKOUT_RATE_LIMIT.windowMs;
+  const guardId = `checkout-rate:${crypto.randomUUID()}`;
+  await db.batch([
+    db.prepare(`INSERT INTO billing_checkout_rate_windows (id,user_id,window_start,request_count,updated_at) VALUES (?,?,?,1,?)
+      ON CONFLICT(user_id,window_start) DO UPDATE SET request_count=request_count+1,updated_at=excluded.updated_at
+      WHERE request_count < ?`).bind(crypto.randomUUID(), userId, windowStart, now, CHECKOUT_RATE_LIMIT.requests),
+    db.prepare("INSERT INTO usage_atomic_guards (id,rate_allowed,quota_allowed) VALUES (?,CASE WHEN changes()=1 THEN 1 ELSE NULL END,NULL)").bind(guardId),
+  ]);
+  const allowed = await db.prepare("SELECT rate_allowed FROM usage_atomic_guards WHERE id=?").bind(guardId).first<number>("rate_allowed");
+  await db.prepare("DELETE FROM usage_atomic_guards WHERE id=?").bind(guardId).run();
+  if (allowed !== 1) throw new BillingPersistenceError("Too many checkout attempts. Please wait a few minutes and try again.", "checkout_rate_limited", 429);
 }
 
 export async function finishCheckoutRequest(db: D1DatabaseLike, userId: string, clientRequestId: string, providerSessionId: string, checkoutUrl: string, now = Date.now()) {
@@ -134,17 +151,20 @@ function intervalForPrice(config: TrustedBillingConfig, priceId: string | null):
 }
 
 async function resolveWebhookUser(db: D1DatabaseLike, subscription: StripeSubscription, suppliedUserId: string | null) {
-  if (suppliedUserId && PROVIDER_ID.test(suppliedUserId)) return suppliedUserId;
   const ids = stripeSubscriptionIds(subscription);
   const row = ids.subscriptionId
     ? await db.prepare("SELECT user_id FROM subscriptions WHERE provider='stripe' AND provider_subscription_id=?").bind(ids.subscriptionId).first<{ user_id: string }>()
     : null;
   if (row?.user_id) return row.user_id;
-  if (ids.customerId) return (await db.prepare("SELECT user_id FROM subscriptions WHERE provider='stripe' AND provider_customer_id=?").bind(ids.customerId).first<{ user_id: string }>())?.user_id || null;
+  if (ids.customerId) {
+    const customer = await db.prepare("SELECT user_id FROM subscriptions WHERE provider='stripe' AND provider_customer_id=?").bind(ids.customerId).first<{ user_id: string }>();
+    if (customer?.user_id) return customer.user_id;
+  }
+  if (suppliedUserId && PROVIDER_ID.test(suppliedUserId)) return suppliedUserId;
   return null;
 }
 
-function subscriptionStatement(db: D1DatabaseLike, userId: string, subscription: StripeSubscription, config: TrustedBillingConfig, now: number) {
+function subscriptionStatement(db: D1DatabaseLike, userId: string, subscription: StripeSubscription, config: TrustedBillingConfig, now: number, providerStateUpdatedAt = now) {
   const ids = stripeSubscriptionIds(subscription);
   const period = stripeSubscriptionPeriod(subscription);
   const interval = intervalForPrice(config, period.priceId);
@@ -157,10 +177,11 @@ function subscriptionStatement(db: D1DatabaseLike, userId: string, subscription:
     status,
     interval,
     statement: db.prepare(`
-      INSERT INTO subscriptions (user_id,plan,status,provider,provider_customer_id,provider_subscription_id,price_id,billing_interval,cancel_at_period_end,current_period_start,current_period_end,created_at,updated_at)
-      VALUES (?,?,?,'stripe',?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status=excluded.status,provider='stripe',provider_customer_id=excluded.provider_customer_id,provider_subscription_id=excluded.provider_subscription_id,price_id=excluded.price_id,billing_interval=excluded.billing_interval,cancel_at_period_end=excluded.cancel_at_period_end,current_period_start=excluded.current_period_start,current_period_end=excluded.current_period_end,updated_at=excluded.updated_at
-    `).bind(userId, plan, status, ids.customerId, ids.subscriptionId, period.priceId, interval, subscription.cancel_at_period_end ? 1 : 0, period.start ? period.start * 1000 : null, end, now, now),
+      INSERT INTO subscriptions (user_id,plan,status,provider,provider_customer_id,provider_subscription_id,price_id,billing_interval,cancel_at_period_end,current_period_start,current_period_end,provider_state_updated_at,created_at,updated_at)
+      VALUES (?,?,?,'stripe',?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,status=excluded.status,provider='stripe',provider_customer_id=excluded.provider_customer_id,provider_subscription_id=excluded.provider_subscription_id,price_id=excluded.price_id,billing_interval=excluded.billing_interval,cancel_at_period_end=excluded.cancel_at_period_end,current_period_start=excluded.current_period_start,current_period_end=excluded.current_period_end,provider_state_updated_at=excluded.provider_state_updated_at,updated_at=excluded.updated_at
+      WHERE excluded.provider_state_updated_at >= subscriptions.provider_state_updated_at
+    `).bind(userId, plan, status, ids.customerId, ids.subscriptionId, period.priceId, interval, subscription.cancel_at_period_end ? 1 : 0, period.start ? period.start * 1000 : null, end, providerStateUpdatedAt, now, now),
   };
 }
 
@@ -189,7 +210,7 @@ export async function syncStripeCheckoutForUser(db: D1DatabaseLike, userId: stri
   return { activated: mapped.plan === "pro", status: mapped.status };
 }
 
-export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id: string; type: string; data?: { object?: unknown } }, config: TrustedBillingConfig, fetcher: typeof fetch = fetch, now = Date.now()) {
+export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id: string; type: string; created?: number; data?: { object?: unknown } }, config: TrustedBillingConfig, fetcher: typeof fetch = fetch, now = Date.now()) {
   if (!/^evt_[A-Za-z0-9_]+$/.test(event.id) || typeof event.type !== "string") throw new BillingPersistenceError("Stripe event is invalid.", "invalid_webhook_event");
   const already = await db.prepare("SELECT status FROM billing_webhook_events WHERE provider='stripe' AND provider_event_id=?").bind(event.id).first<{ status: string }>();
   if (already) return { duplicate: true, status: already.status };
@@ -208,12 +229,13 @@ export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id:
     userId = typeof subscription.metadata?.user_id === "string" ? subscription.metadata.user_id : null;
   }
   if (subscription) userId = await resolveWebhookUser(db, subscription, userId);
-  const eventRow = db.prepare("INSERT INTO billing_webhook_events (id,provider,provider_event_id,event_type,user_id,status,created_at) VALUES (?,'stripe',?,?,?,?,?)").bind(`stripe:${event.id}`, event.id, event.type, userId, subscription && userId ? "processed" : "ignored", now);
+  const providerEventCreatedAt = Number.isSafeInteger(event.created) && Number(event.created) > 0 ? Number(event.created) * 1000 : now;
+  const eventRow = db.prepare("INSERT INTO billing_webhook_events (id,provider,provider_event_id,event_type,user_id,status,provider_event_created_at,created_at) VALUES (?,'stripe',?,?,?,?,?,?)").bind(`stripe:${event.id}`, event.id, event.type, userId, subscription && userId ? "processed" : "ignored", providerEventCreatedAt, now);
   if (!subscription || !userId) {
     try { await eventRow.run(); } catch { return { duplicate: true, status: "ignored" }; }
     return { duplicate: false, status: "ignored" };
   }
-  const mapped = subscriptionStatement(db, userId, subscription, config, now);
+  const mapped = subscriptionStatement(db, userId, subscription, config, now, providerEventCreatedAt);
   if (!mapped) throw new BillingPersistenceError("Stripe subscription price is not configured for Buddy AI Pro.", "unknown_subscription_price", 409);
   const guardId = `billing-event:${event.id}`;
   const statements = [
@@ -224,15 +246,20 @@ export async function processStripeWebhookEvent(db: D1DatabaseLike, event: { id:
   if (checkoutSessionId) statements.push(db.prepare("UPDATE billing_checkout_requests SET status='completed',updated_at=? WHERE provider='stripe' AND provider_session_id=? AND user_id=?").bind(now, checkoutSessionId, userId));
   const eventName = mapped.plan === "pro" ? "subscription_activated" : mapped.status === "canceled" || mapped.status === "expired" ? "subscription_canceled" : null;
   const analyticsEventName = mapped.status === "expired" ? "subscription_expired" : eventName;
-  if (eventName) statements.push(db.prepare("INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at) VALUES (?,?,?,NULL,?,NULL,NULL,?,'checkout_return',?)").bind(crypto.randomUUID(), `user:${userId}`, userId, eventName, mapped.plan, now));
+  if (eventName) statements.push(db.prepare(`INSERT OR IGNORE INTO product_events (id,actor_key,user_id,guest_id,event_name,source_type,study_mode,plan,event_context,created_at)
+    SELECT ?,?,?,NULL,?,NULL,NULL,?,'checkout_return',?
+    WHERE EXISTS (SELECT 1 FROM subscriptions WHERE user_id=? AND provider_subscription_id=? AND provider_state_updated_at=? AND status=?)`)
+    .bind(crypto.randomUUID(), `user:${userId}`, userId, eventName, mapped.plan, now, userId, stripeSubscriptionIds(subscription).subscriptionId, providerEventCreatedAt, mapped.status));
   statements.push(db.prepare("DELETE FROM usage_atomic_guards WHERE id=?").bind(guardId));
   try { await db.batch(statements); }
   catch (error) {
     if (await db.prepare("SELECT 1 found FROM billing_webhook_events WHERE provider='stripe' AND provider_event_id=?").bind(event.id).first("found")) return { duplicate: true, status: "processed" };
     throw error;
   }
-  if (analyticsEventName) await safeBillingAnalytics(db, userId, analyticsEventName, mapped.plan, `billing-webhook:${event.id}:${analyticsEventName}`, now);
-  return { duplicate: false, status: "processed", plan: mapped.plan };
+  const stored = await subscriptionRow(db, userId);
+  const applied = stored?.provider_state_updated_at === providerEventCreatedAt && stored.provider_subscription_id === stripeSubscriptionIds(subscription).subscriptionId && stored.status === mapped.status;
+  if (applied && analyticsEventName) await safeBillingAnalytics(db, userId, analyticsEventName, mapped.plan, `billing-webhook:${event.id}:${analyticsEventName}`, now);
+  return { duplicate: false, status: "processed", plan: applied ? mapped.plan : stored?.plan || "free", stale: !applied };
 }
 
 export async function createCheckoutForUser(args: {

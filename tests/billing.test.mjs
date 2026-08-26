@@ -68,6 +68,16 @@ test("checkout creation is authenticated-account scoped and idempotent", async (
   await assert.rejects(createCheckoutForUser({ db, user: { ...USER, userId: "existing-pro" }, input: parseCheckoutInput({ billingInterval: "monthly", clientRequestId: "checkout-existing-pro", source: "pricing_page" }), config: CONFIG, origin: "https://buddy.example", createProviderSession }), (error) => error instanceof BillingPersistenceError && error.code === "already_pro");
 });
 
+test("checkout creation has a server-side rate limit separate from AI quotas", async () => {
+  const db = await database(); let calls = 0;
+  const createProviderSession = async () => ({ id: `cs_test_rate${++calls}`, url: `https://checkout.stripe.com/test/rate-${calls}` });
+  for (let index = 0; index < 6; index += 1) {
+    await createCheckoutForUser({ db, user: USER, input: parseCheckoutInput({ billingInterval: "monthly", clientRequestId: `checkout-rate-${index}`, source: "pricing_page" }), config: CONFIG, origin: "https://buddy.example", createProviderSession });
+  }
+  await assert.rejects(createCheckoutForUser({ db, user: USER, input: parseCheckoutInput({ billingInterval: "monthly", clientRequestId: "checkout-rate-blocked", source: "pricing_page" }), config: CONFIG, origin: "https://buddy.example", createProviderSession }), (error) => error instanceof BillingPersistenceError && error.code === "checkout_rate_limited" && error.status === 429);
+  assert.equal(calls, 6);
+});
+
 test("Stripe Checkout uses only the server-owned recurring price and verifies display parity", async () => {
   const requests = [];
   const fetcher = async (url, init = {}) => {
@@ -107,6 +117,22 @@ test("valid Stripe events activate Pro, duplicate delivery is harmless, and expi
   await processStripeWebhookEvent(db, { id: "evt_expired123", type: "customer.subscription.deleted", data: { object: subscription("sub_active123", "canceled", NOW - 1) } }, CONFIG, fetch, NOW);
   assert.equal((await getBillingAccount(db, USER.userId, NOW)).plan, "free");
   assert.equal(db.sqlite.prepare("SELECT title FROM study_sets WHERE id='owned-set'").get().title, "Keep me");
+});
+
+test("older Stripe events cannot restore Pro or reassign an existing subscription", async () => {
+  const db = await database();
+  const active = subscription("sub_ordered123", "active", NOW + 86_400_000);
+  await processStripeWebhookEvent(db, { id: "evt_order_active", type: "customer.subscription.updated", created: 1_800_000_000, data: { object: active } }, CONFIG, fetch, NOW);
+  const canceled = subscription("sub_ordered123", "canceled", NOW - 1);
+  const latest = await processStripeWebhookEvent(db, { id: "evt_order_deleted", type: "customer.subscription.deleted", created: 1_800_000_200, data: { object: canceled } }, CONFIG, fetch, NOW + 1);
+  assert.equal(latest.plan, "free");
+
+  const spoofedOlder = { ...active, metadata: { ...active.metadata, user_id: "different-user" } };
+  const stale = await processStripeWebhookEvent(db, { id: "evt_order_stale", type: "customer.subscription.updated", created: 1_800_000_100, data: { object: spoofedOlder } }, CONFIG, fetch, NOW + 2);
+  assert.equal(stale.stale, true);
+  assert.equal((await getBillingAccount(db, USER.userId, NOW + 2)).plan, "free");
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) count FROM subscriptions WHERE user_id='different-user'").get().count, 0);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) count FROM product_events WHERE event_name='subscription_activated'").get().count, 1);
 });
 
 test("scheduled cancellation keeps Pro until period end and unknown prices never grant access", async () => {
