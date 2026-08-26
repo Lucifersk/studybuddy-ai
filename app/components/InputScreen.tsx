@@ -199,7 +199,7 @@ export function InputScreen({
         <div className="quick-start-actions">
           <button type="button" onClick={() => { onSourceSelected("pdf"); fileInput.current?.click(); }}><span className="quick-icon pdf">PDF</span><b>Upload PDF</b><small>Digital or scanned</small></button>
           <button type="button" onClick={() => { onSourceSelected("manual"); notesInput.current?.focus(); document.getElementById("workspace-heading")?.scrollIntoView({ behavior: "smooth" }); }}><span className="quick-icon notes">Aa</span><b>Paste Notes</b><small>Up to 2,000 words</small></button>
-          <Link href="/lecture/new" onClick={() => onSourceSelected("lecture")}><span className="quick-icon lecture">●</span><b>Record Lecture</b><small>Transcribe and study</small></Link>
+          <Link prefetch={false} href="/lecture/new" onClick={() => onSourceSelected("lecture")}><span className="quick-icon lecture">●</span><b>Record Lecture</b><small>Transcribe and study</small></Link>
           <button type="button" onClick={() => { onSourceSelected("sample"); onUseSample(); }}><span className="quick-icon sample">✦</span><b>Try Sample</b><small>No upload needed</small></button>
         </div>
       </section>}
@@ -262,7 +262,7 @@ export function InputScreen({
         <div className="lecture-entry">
           <span className="lecture-entry-icon" aria-hidden="true">●</span>
           <span><b>Record a lecture</b><small>Capture up to {pdfLimits.maxLectureMinutes} minutes and get an editable transcript</small></span>
-          <Link className="secondary-button link-button" href="/lecture/new">Record Lecture</Link>
+          <Link prefetch={false} className="secondary-button link-button" href="/lecture/new">Record Lecture</Link>
         </div>
 
         {pdfData && (
@@ -307,7 +307,7 @@ export function InputScreen({
                   )}
                 </fieldset>
 
-                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Your {usageSummary?.planLabel || "Guest"} plan can scan up to {pdfLimits.maxOcrPagesPerPdf} pages at a time. Choose a smaller range or <Link href="/pricing?source=pdf_limit&returnTo=%2F">view Pro</Link>.</p>}
+                {ocrOverLimit && <p className="ocr-limit" role="alert">This selection has {ocrTargetCount} scanned pages. Your {usageSummary?.planLabel || "Guest"} plan can scan up to {pdfLimits.maxOcrPagesPerPdf} pages at a time. Choose a smaller range or <Link prefetch={false} href="/pricing?source=pdf_limit&returnTo=%2F">view Pro</Link>.</p>}
                 {pdfStudyMode === "first-2000" && <p className="ocr-mode-note">OCR will read pages in order and stop when it reaches 2,000 words or your {pdfLimits.maxOcrPagesPerPdf}-page scan limit.</p>}
                 {ocrMessage && pendingOcr && <p className={/couldn't|limit|cancelled/i.test(ocrMessage) ? "ocr-limit" : "ocr-mode-note"} role="status">{ocrMessage}</p>}
 
@@ -371,9 +371,9 @@ export function InputScreen({
                 <span style={{ width: `${Math.min(100, (usageSummary.used / usageSummary.limit) * 100)}%` }} />
               </div>
               {usageSummary.limitReached ? (
-                <p>You’ve used today’s {usageSummary.planLabel} AI allowance. Your notes and saved material are still available. It resets at 00:00 UTC. <Link href="/pricing?source=generation_limit&returnTo=%2F" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usageSummary.plan, eventContext: "generation_limit" })}>{usageSummary.plan === "guest" ? "Create a free account" : "View Pro"}</Link></p>
+                <p>You’ve used today’s {usageSummary.planLabel} AI allowance. Your notes and saved material are still available. It resets at 00:00 UTC. <Link prefetch={false} href="/pricing?source=generation_limit&returnTo=%2F" onClick={() => trackProductEvent("upgrade_cta_clicked", { plan: usageSummary.plan, eventContext: "generation_limit" })}>{usageSummary.plan === "guest" ? "Create a free account" : "View Pro"}</Link></p>
               ) : usageSummary.nearLimit ? (
-                <p>You have {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} left today. <Link href="/pricing">View plan limits</Link></p>
+                <p>You have {usageSummary.remaining} AI generation{usageSummary.remaining === 1 ? "" : "s"} left today. <Link prefetch={false} href="/pricing">View plan limits</Link></p>
               ) : null}
             </>
           ) : (
