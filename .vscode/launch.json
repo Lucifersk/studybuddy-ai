@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug StudybuddyAI",
+      "type": "msedge",
+      "request": "launch",
+      "url": "https://staging.rocketride.ai:443/?appid=local.studybuddy&rrdev=1",
+      "webRoot": "${workspaceFolder}/apps/studybuddy-ui",
+      "sourceMapPathOverrides": {
+        "webpack:///./*": "${workspaceFolder}/apps/studybuddy-ui/*",
+        "webpack:///*": "*"
+      }
+    }
+  ]
+}

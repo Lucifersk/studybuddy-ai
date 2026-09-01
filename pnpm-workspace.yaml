@@ -1,0 +1,8 @@
+# RocketRide app workspace — one root install links every app under apps/.
+packages:
+  - 'apps/*'
+allowBuilds:
+  esbuild: true
+  sharp: true
+  tesseract.js: true
+  workerd: true

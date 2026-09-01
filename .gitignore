@@ -40,3 +40,9 @@ yarn-error.log*
 /outputs/
 /work/
 *.tsbuildinfo
+.rocketride/
+.env
+
+# Dependencies and build output (machine-generated)
+**/node_modules/
+**/dist/
