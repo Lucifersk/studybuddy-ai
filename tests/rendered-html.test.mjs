@@ -37,7 +37,8 @@ test("server-renders the Buddy AI study workspace", async () => {
   assert.match(html, /Guest mode/i);
   assert.match(html, />Log in</i);
   assert.match(html, />Sign up</i);
-  assert.doesNotMatch(html, /StudyBuddy AI/i);
+  // StudyBuddy AI is now an intentional, consistent product identity in app chrome.
+  assert.match(html, /StudyBuddy AI/i);
 });
 
 test("Buddy AI navigation opens the separate question workspace", async () => {

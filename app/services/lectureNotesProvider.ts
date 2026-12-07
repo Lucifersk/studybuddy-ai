@@ -2,6 +2,7 @@ import type { LectureChunkExtraction, LectureNotesDocument, LectureNotesGenerati
 import { validateLectureChunkExtraction, validateLectureNotesDocument } from "../utils/lectureNotes.ts";
 import { fetchProvider, ProviderConfigurationError, smartFallbackAllowed } from "../utils/providerRuntime.ts";
 import { DEFAULT_GROQ_MODEL, requestGroqJson } from "../utils/groqProvider.ts";
+import { withBuddyAIIdentity } from "./buddyAIIdentity.ts";
 
 export type ProviderName = "gemini" | "openai" | "groq";
 type ProviderResult<T> = { value: T; provider: ProviderName; model: string };
@@ -109,9 +110,10 @@ async function providerJson(prompt: string, schema: unknown, schemaName: string,
     if (smartFallbackAllowed()) return null;
     throw new ProviderConfigurationError();
   }
-  const result = provider === "groq" ? await callGroq(prompt, schema, schemaName, instructions, purpose, fetcher)
-    : provider === "openai" ? await callOpenAI(prompt, schema, schemaName, instructions, purpose, fetcher)
-      : await callGemini(prompt, instructions, purpose, fetcher);
+  const trustedInstructions = withBuddyAIIdentity(instructions, provider);
+  const result = provider === "groq" ? await callGroq(prompt, schema, schemaName, trustedInstructions, purpose, fetcher)
+    : provider === "openai" ? await callOpenAI(prompt, schema, schemaName, trustedInstructions, purpose, fetcher)
+      : await callGemini(prompt, trustedInstructions, purpose, fetcher);
   return { ...result, provider };
 }
 

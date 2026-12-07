@@ -43,7 +43,8 @@ test("Groq handles grounded lecture extraction with the configured provider", as
   });
   assert.equal(result.provider, "groq");
   assert.equal(result.model, "openai/gpt-oss-20b");
-  assert.equal(body.messages[0].content, LECTURE_GROUNDING_INSTRUCTIONS);
+  assert.ok(body.messages[0].content.startsWith(LECTURE_GROUNDING_INSTRUCTIONS));
+  assert.match(body.messages[0].content, /TRUSTED BUDDY AI PRODUCT IDENTITY/);
   assert.match(body.messages[1].content, /Mitochondria release usable energy/);
 }));
 

@@ -44,6 +44,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onNe
                 <a href="/settings/notifications" onClick={onNavigate} aria-current={active === "settings" ? "page" : undefined}>Notification Settings</a>
                 <a href="/start?new=1" onClick={(event) => { if (onNewStudy) { event.preventDefault(); onNewStudy(); } else { onNavigate(); } }}>New Study</a>
                 <a href="/pricing" onClick={onNavigate}>Pricing</a>
+                <a href="/about" onClick={onNavigate}>About Buddy AI</a>
               </div>
             </details>
           </>
