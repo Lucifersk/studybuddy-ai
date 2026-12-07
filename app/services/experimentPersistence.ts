@@ -39,6 +39,12 @@ async function findAssignment(db: D1DatabaseLike, experimentId: string, actorKey
     FROM experiment_assignments WHERE experiment_id=? AND actor_key=? LIMIT 1`).bind(experimentId, actorKey).first<AssignmentRow>();
 }
 
+async function findGuestAssignment(db: D1DatabaseLike, experimentId: string, guestId: string) {
+  return db.prepare(`SELECT experiment_id,experiment_key,actor_key,user_id,guest_id,variant,assigned_at,exposed_at,surface
+    FROM experiment_assignments WHERE experiment_id=? AND (guest_id=? OR actor_key=?) LIMIT 1`)
+    .bind(experimentId, guestId, guestActorKey(guestId)).first<AssignmentRow>();
+}
+
 async function insertAssignment(db: D1DatabaseLike, actor: UsageActor, experimentId: string, experimentKey: ExperimentKey, variant: string, now: number, source?: AssignmentRow) {
   await db.prepare(`INSERT OR IGNORE INTO experiment_assignments
     (id,experiment_id,experiment_key,actor_key,user_id,guest_id,variant,assigned_at,exposed_at,surface,updated_at)
@@ -68,7 +74,7 @@ export async function resolveExperimentAssignment<K extends ExperimentKey>(db: D
   if (parsed) return parsed;
 
   if (actor.userId && options.priorGuestId) {
-    const guest = await findAssignment(db, definition.id, guestActorKey(options.priorGuestId));
+    const guest = await findGuestAssignment(db, definition.id, options.priorGuestId);
     if (guest && definition.variants.includes(guest.variant as never)) {
       const copied = await insertAssignment(db, actor, definition.id, key, guest.variant, options.now ?? Date.now(), guest);
       const assignment = copied && assignmentFromRow(definition, copied);
@@ -91,7 +97,7 @@ export async function recordExperimentExposure(db: D1DatabaseLike, actor: UsageA
   let assignment = await findAssignment(db, effective.id, actor.actorKey);
 
   if (!assignment && actor.userId && options.priorGuestId) {
-    const guest = await findAssignment(db, effective.id, guestActorKey(options.priorGuestId));
+    const guest = await findGuestAssignment(db, effective.id, options.priorGuestId);
     if (guest) assignment = await insertAssignment(db, actor, effective.id, effective.key, guest.variant, now, guest);
   }
   if (!assignment && effective.assignmentMode === "server_or_first_exposure") assignment = await insertAssignment(db, actor, effective.id, effective.key, properties.variant, now);
@@ -115,7 +121,7 @@ export async function linkExperimentAssignments(db: D1DatabaseLike, guestId: str
   if (!actor.userId) return;
   try {
     const rows = await db.prepare(`SELECT experiment_id,experiment_key,actor_key,user_id,guest_id,variant,assigned_at,exposed_at,surface
-      FROM experiment_assignments WHERE actor_key=?`).bind(guestActorKey(guestId)).all<AssignmentRow>();
+      FROM experiment_assignments WHERE guest_id=? OR actor_key=?`).bind(guestId, guestActorKey(guestId)).all<AssignmentRow>();
     for (const row of rows.results) {
       const definition = experimentById(row.experiment_id);
       if (!definition || !definition.variants.includes(row.variant as never)) continue;

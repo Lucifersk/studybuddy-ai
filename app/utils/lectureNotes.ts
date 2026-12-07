@@ -31,7 +31,7 @@ function stringList(value: unknown, maxItems: number, maxLength = 1_500) {
 export function parseLectureNotesGenerationInput(value: unknown): LectureNotesGenerationInput {
   const row = objectValue(value, "Lecture note settings");
   const transcript = typeof row.transcript === "string" ? row.transcript.trim() : "";
-  if (transcript.length < 80) throw new LectureNotesValidationError("Add a longer lecture transcript before generating notes.");
+  if (transcript.length < 80) throw new LectureNotesValidationError(`The transcript sent for notes has only ${transcript.length} characters. Add at least 80 characters (a few complete sentences) before generating grounded notes.`);
   if (transcript.length > MAX_TRANSCRIPT_CHARS) throw new LectureNotesValidationError("This transcript is too large to process safely.");
   const depth = row.depth;
   if (typeof depth !== "string" || !DEPTHS.has(depth as LectureNotesDepth)) throw new LectureNotesValidationError("Choose a valid notes depth.");

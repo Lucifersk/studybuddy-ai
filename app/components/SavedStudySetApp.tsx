@@ -12,6 +12,7 @@ import { QuizScreen } from "./QuizScreen";
 import { ResultsScreen } from "./ResultsScreen";
 import { StudySetActions } from "./StudySetActions";
 import { PublicShareControls } from "./PublicShareControls";
+import { StudySetTutorPanel } from "./StudySetTutorPanel";
 
 type Props = { studySetId: string; initialAttemptId: string | null; planTaskId?: string | null; user: ChatGPTUser; signInPath: string; signOutPath: string };
 type Screen = "detail" | "flashcards" | "quiz" | "results";
@@ -116,6 +117,7 @@ export function SavedStudySetApp({ studySetId, initialAttemptId, planTaskId = nu
             <div className="saved-stats"><span><b>{studySet.flashcards.length}</b> Flashcards</span><span><b>{studySet.quiz.length}</b> Quiz questions</span><span><b>{studySet.latestAttempt ? `${studySet.latestAttempt.percentage}%` : "—"}</b> Latest score</span></div>
             {(studySet.studySet.generationSettings || extractionLabel(studySet.studySet.extractionMethod)) && <div className="generation-metadata" aria-label="Study set metadata">{extractionLabel(studySet.studySet.extractionMethod) && <span>{extractionLabel(studySet.studySet.extractionMethod)}</span>}{studySet.studySet.generationSettings && <><span>{labelForDifficulty(studySet.studySet.generationSettings.difficulty)}</span><span>{labelForSubject(studySet.studySet.generationSettings)}</span><span>{labelForExamType(studySet.studySet.generationSettings.examType)}</span></>}</div>}
             {studySet.studySet.sourceText && <div className="source-preview"><small>Source preview</small><p>{sourcePreview(studySet.studySet.sourceText)}</p></div>}
+            {studySet.studySet.sourceText && <StudySetTutorPanel studySetId={studySetId} sourceType={studySet.studySet.sourceType} signInPath={signInPath} />}
             <div className="saved-actions">
               {studySet.review.readyCount > 0 ? <a className="primary-button link-button" href={`/review?studySet=${encodeURIComponent(studySetId)}`}>Review Due Cards ({studySet.review.readyCount}) <span>→</span></a> : <button className="primary-button" disabled>No cards due right now</button>}
               <button className="secondary-button" disabled={!studySet.flashcards.length} onClick={() => setScreen("flashcards")}>Study All Flashcards</button>

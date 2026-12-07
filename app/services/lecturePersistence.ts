@@ -294,7 +294,7 @@ export async function saveLectureNotes(db: D1DatabaseLike, userId: string, lectu
   const examType = textValue(input.examType, "Study context", 80);
   let notes: LectureNotesDocument;
   try { notes = validateLectureNotesDocument(input.notes); } catch (error) { throw new StudyPersistenceError(error instanceof Error ? error.message : "Lecture notes are invalid.", 400); }
-  const provider = typeof input.provider === "string" && ["openai", "gemini", "smart-fallback"].includes(input.provider) ? input.provider : "smart-fallback";
+  const provider = typeof input.provider === "string" && ["openai", "gemini", "groq", "smart-fallback"].includes(input.provider) ? input.provider : "smart-fallback";
   const model = typeof input.model === "string" && input.model.trim() ? input.model.trim().slice(0, 120) : null;
   const existing = await lectureNotesRow(db, userId, lectureId);
   const now = Date.now();
@@ -314,11 +314,17 @@ export async function updateLecture(db: D1DatabaseLike, userId: string, id: stri
   const current = await ownedLecture(db, userId, id);
   const input = objectValue(rawInput);
   const title = input.title === undefined ? current.title : textValue(input.title, "Title", 100);
+  const rawTranscript = input.rawTranscript === undefined ? current.raw_transcript : textValue(input.rawTranscript, "Transcript", MAX_TRANSCRIPT_CHARS);
   const editedTranscript = input.editedTranscript === undefined ? current.edited_transcript : textValue(input.editedTranscript, "Transcript", MAX_TRANSCRIPT_CHARS);
+  const durationSeconds = input.durationSeconds === undefined ? Number(current.duration_seconds) : input.durationSeconds;
+  if (!Number.isInteger(durationSeconds) || (durationSeconds as number) < 1 || (durationSeconds as number) > MAX_LECTURE_SECONDS) throw new StudyPersistenceError("Lecture duration is invalid.", 400);
+  const replaceSegments = input.rawTranscript !== undefined || input.durationSeconds !== undefined || input.transcriptSegments !== undefined;
+  const segments = replaceSegments ? transcriptSegments(input.transcriptSegments, rawTranscript, durationSeconds as number) : [];
   const updatedAt = Date.now();
   await db.batch([
-    db.prepare("UPDATE lectures SET title = ?, edited_transcript = ?, word_count = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-      .bind(title, editedTranscript, countTranscriptWords(editedTranscript), updatedAt, id, userId),
+    db.prepare("UPDATE lectures SET title = ?, raw_transcript = ?, edited_transcript = ?, duration_seconds = ?, word_count = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      .bind(title, rawTranscript, editedTranscript, durationSeconds, countTranscriptWords(editedTranscript), updatedAt, id, userId),
+    ...(replaceSegments ? [db.prepare("DELETE FROM lecture_transcript_segments WHERE lecture_id = ? AND user_id = ?").bind(id, userId), ...segmentStatements(db, id, userId, segments, updatedAt)] : []),
     db.prepare("UPDATE study_sets SET title = ?, source_text = ?, source_word_count = ?, studied_word_count = ?, updated_at = ? WHERE id IN (SELECT study_set_id FROM lecture_study_sets WHERE lecture_id = ? AND user_id = ?)")
       .bind(title, editedTranscript, countTranscriptWords(editedTranscript), countTranscriptWords(editedTranscript), updatedAt, id, userId),
   ]);

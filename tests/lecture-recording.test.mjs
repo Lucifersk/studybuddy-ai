@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
+  appendTranscriptText,
   audioExtension,
   countTranscriptWords,
   formatRecordingTime,
@@ -77,6 +78,26 @@ test("lecture recording helpers negotiate formats and do not impose a transcript
   assert.equal(formatRecordingTime(3661), "01:01:01");
   assert.equal(audioExtension("audio/ogg;codecs=opus"), "ogg");
   assert.equal(countTranscriptWords(" hello   mixed भाषा world "), 4);
+  assert.equal(appendTranscriptText("First part.  ", "  Second part."), "First part.\n\nSecond part.");
+});
+
+test("continuing a saved lecture persists the new transcript and duration", async () => {
+  const db = await database();
+  const first = await saveLecture(db, "lecture_owner", {
+    clientSaveKey: "lecture_continue_key", title: "Java lecture", rawTranscript: "First part.", editedTranscript: "First part corrected.", durationSeconds: 30,
+    transcriptSegments: [{ text: "First part.", durationSeconds: 30 }],
+  });
+  const rawTranscript = appendTranscriptText("First part.", "Second part.");
+  const editedTranscript = appendTranscriptText("First part corrected.", "Second part.");
+  const updated = await updateLecture(db, "lecture_owner", first.lecture.id, {
+    rawTranscript, editedTranscript, durationSeconds: 55,
+    transcriptSegments: [{ text: "First part.", durationSeconds: 30 }, { text: "Second part.", durationSeconds: 25 }],
+  });
+  assert.equal(updated.rawTranscript, rawTranscript);
+  assert.equal(updated.editedTranscript, editedTranscript);
+  assert.equal(updated.durationSeconds, 55);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS count FROM lecture_transcript_segments WHERE lecture_id = ?").get(first.lecture.id).count, 2);
+  assert.equal((await getLecture(db, "lecture_owner", first.lecture.id)).editedTranscript, editedTranscript);
 });
 
 test("long lecture transcripts persist privately, remain editable, list in the dashboard, and delete safely", async () => {

@@ -30,6 +30,7 @@ test("server-renders the Buddy AI study workspace", async () => {
   const html = await response.text();
   assert.match(html, /<title>Buddy AI — Turn notes into active recall<\/title>/i);
   assert.match(html, /aria-label="Buddy AI home"/i);
+  assert.match(html, /href="\/buddy"/i);
   assert.match(html, /PDF only · 5 MB and 30 pages on your plan/i);
   assert.match(html, /Generate Flashcards/i);
   assert.match(html, /Generate Quiz/i);
@@ -39,7 +40,17 @@ test("server-renders the Buddy AI study workspace", async () => {
   assert.doesNotMatch(html, /StudyBuddy AI/i);
 });
 
-test("public marketing login enters the real ChatGPT auth flow", async () => {
+test("Buddy AI navigation opens the separate question workspace", async () => {
+  const response = await render(undefined, "/buddy");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /What would you like to learn\?/i);
+  assert.match(html, /aria-label="Message Buddy"/i);
+  assert.match(html, /href="\/start\?new=1"/i);
+  assert.match(html, /aria-label="Buddy AI home"/i);
+});
+
+test("public marketing login enters the app auth flow", async () => {
   const response = await render(undefined, "/");
   assert.equal(response.status, 200);
   const html = await response.text();
@@ -47,15 +58,13 @@ test("public marketing login enters the real ChatGPT auth flow", async () => {
   assert.match(html, /<a href="\/start\?source=homepage" class="marketing-button" data-marketing-cta="start_free">/i);
 });
 
-test("server-renders the authenticated account state without a client-side auth flash", async () => {
+test("forged legacy headers do not render an authenticated account", async () => {
   const identity = { userId: "user_stable_123", email: "learner@example.com" };
   for (const response of [await render(identity, "/start"), await render(identity, "/start")]) {
     assert.equal(response.status, 200);
     const html = await response.text();
-    assert.match(html, /Signed in as learner@example\.com/i);
-    assert.match(html, /learner@example\.com/i);
-    assert.match(html, />Log out</i);
-    assert.match(html, /\/signout-with-chatgpt\?return_to=%2F/i);
+    assert.match(html, /Guest mode/i);
+    assert.doesNotMatch(html, /Signed in as learner@example\.com/i);
   }
 });
 
@@ -63,9 +72,8 @@ test("protects and wires the personalized Study Plan workspace", async () => {
   const guest = await render(undefined, "/study-plan");
   assert.ok([302, 303, 307, 308].includes(guest.status));
   assert.match(guest.headers.get("location") ?? "", /return_to=%2Fstudy-plan/);
-  const response = await render({ userId: "plan_user_123", email: "planner@example.com" }, "/study-plan");
-  assert.equal(response.status, 200); const html = await response.text();
-  assert.match(html, /aria-label="Loading study plan"/); assert.match(html, /aria-current="page"[^>]*>Study Plan/);
+  const spoofed = await render({ userId: "plan_user_123", email: "planner@example.com" }, "/study-plan");
+  assert.ok([302, 303, 307, 308].includes(spoofed.status));
   const [panel, planner, persistence, route, migration, styles] = await Promise.all([
     readFile(new URL("../app/components/StudyPlanApp.tsx", import.meta.url), "utf8"), readFile(new URL("../app/utils/studyPlanner.ts", import.meta.url), "utf8"), readFile(new URL("../app/services/studyPlanPersistence.ts", import.meta.url), "utf8"), readFile(new URL("../app/api/study-plan/route.ts", import.meta.url), "utf8"), readFile(new URL("../drizzle/0012_vengeful_romulus.sql", import.meta.url), "utf8"), readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
@@ -104,7 +112,7 @@ test("wires separate Adaptive Practice sessions, analytics, usage, and responsiv
 
 test("protects and wires Phase 3I Smart Review and Mistake Notebook", async () => {
   const guest = await render(undefined, "/mistakes"); assert.ok([302, 303, 307, 308].includes(guest.status)); assert.match(guest.headers.get("location") ?? "", /return_to=%2Fmistakes/);
-  const page = await render({ userId: "mistake_user_123", email: "learner@example.com" }, "/mistakes"); assert.equal(page.status, 200); const html = await page.text(); assert.match(html, /aria-current="page"[^>]*>Mistakes/);
+  const spoofed = await render({ userId: "mistake_user_123", email: "learner@example.com" }, "/mistakes"); assert.ok([302, 303, 307, 308].includes(spoofed.status));
   const [app, persistence, capture, priority, route, reviewRoute, schema, migration, planner, adaptive, analytics, dashboard, styles] = await Promise.all([
     readFile(new URL("../app/components/MistakeNotebookApp.tsx", import.meta.url), "utf8"), readFile(new URL("../app/services/mistakePersistence.ts", import.meta.url), "utf8"), readFile(new URL("../app/services/mistakeCapture.ts", import.meta.url), "utf8"), readFile(new URL("../app/utils/mistakeReview.ts", import.meta.url), "utf8"), readFile(new URL("../app/api/mistakes/route.ts", import.meta.url), "utf8"), readFile(new URL("../app/api/mistakes/[id]/review/route.ts", import.meta.url), "utf8"), readFile(new URL("../db/schema.ts", import.meta.url), "utf8"), readFile(new URL("../drizzle/0014_flimsy_calypso.sql", import.meta.url), "utf8"), readFile(new URL("../app/utils/studyPlanner.ts", import.meta.url), "utf8"), readFile(new URL("../app/utils/adaptiveSelection.ts", import.meta.url), "utf8"), readFile(new URL("../app/services/learningAnalytics.ts", import.meta.url), "utf8"), readFile(new URL("../app/components/DashboardApp.tsx", import.meta.url), "utf8"), readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
   ]);
@@ -121,23 +129,15 @@ test("protects dashboard routes and server-renders authenticated navigation with
 
   const identity = { userId: "dashboard_user_123", email: "student@example.com" };
   const dashboard = await render(identity, "/dashboard");
-  assert.equal(dashboard.status, 200);
-  const dashboardHtml = await dashboard.text();
-  assert.match(dashboardHtml, /Welcome back,[\s\S]*student/i);
-  assert.match(dashboardHtml, /aria-label="Loading dashboard"/i);
-  assert.match(dashboardHtml, /aria-current="page"[^>]*>Dashboard/i);
-  assert.doesNotMatch(dashboardHtml, /sourceText|source_text/i);
-
+  assert.ok([302, 303, 307, 308].includes(dashboard.status));
   const detail = await render(identity, "/study/study_set_example_123");
-  assert.equal(detail.status, 200);
-  assert.match(await detail.text(), /Loading your saved study set/i);
+  assert.ok([302, 303, 307, 308].includes(detail.status));
 
   const guestReview = await render(undefined, "/review");
   assert.ok([302, 303, 307, 308].includes(guestReview.status));
   assert.match(guestReview.headers.get("location") ?? "", /^\/auth\/start\?return_to=%2Freview/);
   const review = await render(identity, "/review");
-  assert.equal(review.status, 200);
-  assert.match(await review.text(), /Loading today’s review/i);
+  assert.ok([302, 303, 307, 308].includes(review.status));
 });
 
 test("keeps Phase 2A large-PDF behavior wired into the app", async () => {
@@ -238,8 +238,8 @@ test("keeps auth identity server-side and preserves local study state across aut
 
   assert.match(page, /dynamic = "force-dynamic"/);
   assert.match(page, /getChatGPTUser/);
-  assert.match(auth, /oai-authenticated-user-id/);
-  assert.match(auth, /oai-authenticated-user-email/);
+  assert.match(auth, /supabase\.auth\.getUser\(\)/);
+  assert.doesNotMatch(auth, /oai-authenticated-user-id|oai-authenticated-user-email/);
   assert.match(app, /sessionStorage\.setItem\(AUTH_STUDY_SESSION_KEY/);
   assert.match(app, /sessionStorage\.removeItem\(AUTH_STUDY_SESSION_KEY/);
   assert.doesNotMatch(app, /password|auth.*secret/i);

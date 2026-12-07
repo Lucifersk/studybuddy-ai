@@ -86,7 +86,7 @@ export function validateTranscriptionMetadata(value: TranscriptionUsageMetadata)
   if (!value || !REQUEST_ID.test(value.transcriptionRequestId)) {
     throw new UsagePersistenceError("Transcription request ID is invalid.", "invalid_transcription_request", 400);
   }
-  if (!Number.isInteger(value.segmentCount) || value.segmentCount < 1 || value.segmentCount > 20
+  if (!Number.isInteger(value.segmentCount) || value.segmentCount < 1 || value.segmentCount > 180
     || !Number.isInteger(value.segmentIndex) || value.segmentIndex < 0 || value.segmentIndex >= value.segmentCount) {
     throw new UsagePersistenceError("Audio segment information is invalid.", "invalid_transcription_request", 400);
   }

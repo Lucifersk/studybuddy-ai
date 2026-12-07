@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const studySets = sqliteTable("study_sets", {
   id: text("id").primaryKey(),
@@ -8,6 +8,7 @@ export const studySets = sqliteTable("study_sets", {
   title: text("title").notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "lecture"] }).notNull(),
   sourceText: text("source_text").notNull(),
+  sourcePageSpansJson: text("source_page_spans_json"),
   sourceFileName: text("source_file_name"),
   sourcePageCount: integer("source_page_count"),
   sourceWordCount: integer("source_word_count").notNull(),
@@ -425,6 +426,16 @@ export const mistakeBackfills = sqliteTable("mistake_backfills", {
   completedAt: integer("completed_at").notNull(),
 });
 
+export const studyChats = sqliteTable("study_chats", {
+  id: text("id").notNull(),
+  userId: text("user_id").notNull(),
+  payload: text("payload").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.id] }),
+  index("study_chats_user_updated_idx").on(table.userId, table.updatedAt),
+]);
+
 export const adaptivePracticeSessions = sqliteTable("adaptive_practice_sessions", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),
@@ -638,7 +649,7 @@ export const generationRequests = sqliteTable("generation_requests", {
   clientRequestId: text("client_request_id").notNull(),
   userId: text("user_id"),
   guestId: text("guest_id"),
-  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters"] }).notNull(),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters", "study-tutor"] }).notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture"] }).notNull(),
   plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
   dailyLimit: integer("daily_limit").notNull(),
@@ -680,7 +691,7 @@ export const usageEvents = sqliteTable("usage_events", {
   userId: text("user_id"),
   guestId: text("guest_id"),
   requestId: text("request_id").notNull().references(() => generationRequests.id),
-  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters"] }).notNull(),
+  generationType: text("generation_type", { enum: ["flashcards", "quiz", "lecture-notes", "lecture-chapters", "study-tutor"] }).notNull(),
   sourceType: text("source_type", { enum: ["manual", "pdf", "ocr", "lecture"] }).notNull(),
   plan: text("plan", { enum: ["guest", "free", "pro"] }).notNull(),
   generationSource: text("generation_source", { enum: ["ai", "smart-fallback", "mixed"] }).notNull(),

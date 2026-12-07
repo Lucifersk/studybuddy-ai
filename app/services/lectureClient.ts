@@ -22,7 +22,12 @@ export class TranscriptionRequestError extends Error {
 
 async function json<T>(response: Response) {
   const body = await response.json().catch(() => ({})) as T & ErrorBody;
-  if (!response.ok) throw new TranscriptionRequestError(body.message || body.error || "The request failed.", response.status, body.code || "request_failed", body.usage);
+  if (!response.ok) {
+    const message = body.message || body.error || (response.status === 413
+      ? "This audio upload is too large for the server. Your recording is still in this tab; retry after the app update."
+      : "The request failed.");
+    throw new TranscriptionRequestError(message, response.status, body.code || (response.status === 413 ? "transcription_audio_too_large" : "request_failed"), body.usage);
+  }
   return body;
 }
 
@@ -113,7 +118,7 @@ export async function saveLectureNotesRequest(id: string, payload: { notesDepth:
   return body;
 }
 
-export async function updateLectureRequest(id: string, payload: { title?: string; editedTranscript?: string }) {
+export async function updateLectureRequest(id: string, payload: { title?: string; rawTranscript?: string; editedTranscript?: string; durationSeconds?: number; transcriptSegments?: LectureTranscriptSegmentInput[] }) {
   const response = await fetch(`/api/lectures/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   const body = await response.json().catch(() => ({})) as SavedLecture & { error?: string };
   if (!response.ok || !body.id) throw new PersistenceRequestError(body.error || "We couldn't update this lecture.", response.status);

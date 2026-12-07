@@ -29,6 +29,6 @@ async function onboardingExperiment(user: Awaited<ReturnType<typeof getChatGPTUs
 
 export default async function StartPage() {
   const user = await getChatGPTUser();
-  return <BuddyApp user={user} signInPath={chatGPTSignInPath("/start")} signOutPath={chatGPTSignOutPath("/")} onboardingExperiment={await onboardingExperiment(user)} />;
+  return <BuddyApp user={user} signInPath={chatGPTSignInPath("/start")} signOutPath={chatGPTSignOutPath("/")} onboardingExperiment={await onboardingExperiment(user)} entryMode="study" />;
 }
 

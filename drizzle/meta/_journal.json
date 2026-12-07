@@ -176,6 +176,20 @@
       "when": 1787746803106,
       "tag": "0024_tricky_silverclaw",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1796400000000,
+      "tag": "0025_study_source_page_spans",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1796430000000,
+      "tag": "0026_study_chats",
+      "breakpoints": true
     }
   ]
 }

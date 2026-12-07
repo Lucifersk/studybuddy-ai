@@ -6,24 +6,20 @@ type Props = {
   user: ChatGPTUser | null;
   signInPath: string;
   signOutPath: string;
-  active?: "home" | "dashboard" | "progress" | "plan" | "mistakes" | "settings" | "invite";
-  onBrandClick?: () => void;
+  active?: "home" | "buddy" | "dashboard" | "progress" | "plan" | "mistakes" | "settings" | "invite";
+  onBuddyNavigate?: () => void;
   onNewStudy?: () => void;
   onNavigate?: () => void;
 };
 
-export function AppHeader({ user, signInPath, signOutPath, active = "home", onBrandClick, onNewStudy, onNavigate = () => undefined }: Props) {
+export function AppHeader({ user, signInPath, signOutPath, active = "home", onNewStudy, onNavigate = () => undefined }: Props) {
   const brand = (
     <><span className="brand-mark" aria-hidden="true">B</span><span>Buddy <em>AI</em></span></>
   );
 
   return (
     <nav className="topbar" aria-label="Primary navigation">
-      {onBrandClick ? (
-        <button className="brand" onClick={onBrandClick} aria-label="Buddy AI home">{brand}</button>
-      ) : (
-        <a className="brand" href="/" onClick={onNavigate} aria-label="Buddy AI home">{brand}</a>
-      )}
+      <a className="brand" href="/" onClick={onNavigate} aria-label="Buddy AI home">{brand}</a>
       <div className="topbar-menu">
         {user && (
           <>
@@ -52,6 +48,7 @@ export function AppHeader({ user, signInPath, signOutPath, active = "home", onBr
             </details>
           </>
         )}
+        {!user && <a className="plans-link" href="/start?new=1" onClick={onNavigate}>New Study</a>}
         <a className="plans-link" href="/pricing" onClick={onNavigate}>Pricing</a>
         <AuthNav user={user} signInPath={signInPath} signOutPath={signOutPath} onAuthNavigate={onNavigate} />
       </div>

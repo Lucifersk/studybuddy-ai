@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env } from "./cloudflare-env";
 
 export function getD1Database(): D1Database {
   if (!env.DB) throw new Error("Cloudflare D1 binding `DB` is unavailable.");

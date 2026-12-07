@@ -1,10 +1,17 @@
 export class PdfChunkProcessingError<T> extends Error {
+  readonly sectionIndex: number;
+  readonly totalSections: number;
+  readonly completedResults: T[];
+
   constructor(
-    public readonly sectionIndex: number,
-    public readonly totalSections: number,
-    public readonly completedResults: T[],
+    sectionIndex: number,
+    totalSections: number,
+    completedResults: T[],
   ) {
     super(`Section ${sectionIndex + 1} of ${totalSections} failed.`);
+    this.sectionIndex = sectionIndex;
+    this.totalSections = totalSections;
+    this.completedResults = completedResults;
   }
 }
 

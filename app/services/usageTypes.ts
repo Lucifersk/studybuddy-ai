@@ -2,7 +2,7 @@ import type { StudyMode, StudySetSource } from "../types";
 import type { PlanType } from "../utils/planConfig";
 
 export type UsageSourceType = StudySetSource | "ocr" | "lecture";
-export type GenerationUsageType = StudyMode | "lecture-notes" | "lecture-chapters";
+export type GenerationUsageType = StudyMode | "lecture-notes" | "lecture-chapters" | "study-tutor";
 
 export type UsageSummary = {
   plan: PlanType;

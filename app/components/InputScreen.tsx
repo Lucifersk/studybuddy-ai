@@ -163,6 +163,7 @@ export function InputScreen({
     ocrController.current = controller;
     try {
       const extracted = await ocrPdfPages(pendingOcr.file, pendingOcr.candidate, pdfStudyMode, pageRange, controller.signal, setOcrProgress, { maxBytes: pdfLimits.maxPdfBytes, maxPages: pdfLimits.maxPdfPages, maxOcrPages: pdfLimits.maxOcrPagesPerPdf });
+      if (extracted.totalWordCount < 5) throw new Error("We couldn't read enough text from this PDF. Try a clearer scan, choose different pages, or paste the text manually.");
       setNotes(extracted.combinedText);
       onPdfExtracted(extracted, true);
       setPendingOcr(null);
@@ -199,8 +200,11 @@ export function InputScreen({
         <div className="quick-start-actions">
           <button type="button" onClick={() => { onSourceSelected("pdf"); fileInput.current?.click(); }}><span className="quick-icon pdf">PDF</span><b>Upload PDF</b><small>Digital or scanned</small></button>
           <button type="button" onClick={() => { onSourceSelected("manual"); notesInput.current?.focus(); document.getElementById("workspace-heading")?.scrollIntoView({ behavior: "smooth" }); }}><span className="quick-icon notes">Aa</span><b>Paste Notes</b><small>Up to 2,000 words</small></button>
-          <Link prefetch={false} href="/lecture/new" onClick={() => onSourceSelected("lecture")}><span className="quick-icon lecture">●</span><b>Record Lecture</b><small>Transcribe and study</small></Link>
+          {/* vinext can leave this client transition pending; load the recorder page directly. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a href="/lecture/new" onClick={() => onSourceSelected("lecture")}><span className="quick-icon lecture">●</span><b>Record Lecture</b><small>Transcribe and study</small></a>
           <button type="button" onClick={() => { onSourceSelected("sample"); onUseSample(); }}><span className="quick-icon sample">✦</span><b>Try Sample</b><small>No upload needed</small></button>
+          <Link href="/buddy"><span className="quick-icon sample">✦</span><b>Ask Buddy</b><small>Chat with your material</small></Link>
         </div>
       </section>}
       <section className="hero" id="top">
@@ -262,7 +266,8 @@ export function InputScreen({
         <div className="lecture-entry">
           <span className="lecture-entry-icon" aria-hidden="true">●</span>
           <span><b>Record a lecture</b><small>Capture up to {pdfLimits.maxLectureMinutes} minutes and get an editable transcript</small></span>
-          <Link prefetch={false} className="secondary-button link-button" href="/lecture/new">Record Lecture</Link>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a className="secondary-button link-button" href="/lecture/new">Record Lecture</a>
         </div>
 
         {pdfData && (

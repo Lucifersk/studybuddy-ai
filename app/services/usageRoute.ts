@@ -33,6 +33,32 @@ export function readBuddyGuestId(raw: string) {
   return value && GUEST_ID_PATTERN.test(value) ? value : null;
 }
 
+function requestClientIp(request: Request) {
+  // These values are supplied by the platform edge and overwritten on ingress.
+  // Never use a client-provided forwarding header when a trusted platform value exists.
+  const isVercel = process.env.VERCEL === "1" || Boolean(request.headers.get("x-vercel-id"));
+  const candidate = isVercel
+    ? request.headers.get("x-vercel-forwarded-for")?.split(",", 1)[0]?.trim()
+    : request.headers.get("cf-connecting-ip")?.trim();
+  return candidate && candidate.length <= 64 && /^[0-9a-fA-F:.]+$/.test(candidate) ? candidate : null;
+}
+
+async function guestQuotaKey(request: Request) {
+  const ip = requestClientIp(request);
+  if (!ip) return null;
+  const secret = process.env.GUEST_QUOTA_HASH_SECRET?.trim();
+  const encoder = new TextEncoder();
+  const payload = encoder.encode(ip);
+  if (secret) {
+    const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, payload));
+    return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  // Local/dev fallback only. Production launch checks require the keyed hash secret.
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function usageRequestContext(request: Request): Promise<UsageRequestContext> {
   const [{ getD1Database }, { getChatGPTUser }] = await Promise.all([
     import("../../db/d1.ts"),
@@ -48,7 +74,8 @@ export async function usageRequestContext(request: Request): Promise<UsageReques
 
   const cookieId = readBuddyGuestId(request.headers.get("cookie") || "");
   const guestId = cookieId && GUEST_ID_PATTERN.test(cookieId) ? cookieId : crypto.randomUUID();
-  return { db, actor: actorForGuest(guestId), newGuestId: guestId === cookieId ? null : guestId, secureCookie, clearReferralCookie: false };
+  const quotaKey = await guestQuotaKey(request);
+  return { db, actor: actorForGuest(guestId, quotaKey ?? undefined), newGuestId: guestId === cookieId ? null : guestId, secureCookie, clearReferralCookie: false };
 }
 
 export function usageResponse(context: UsageRequestContext, body: unknown, status = 200) {

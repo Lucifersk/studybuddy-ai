@@ -1,6 +1,8 @@
-import { headers } from "next/headers";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
+// Existing app-facing names remain while Sites authentication is replaced.
 export type ChatGPTUser = {
   userId: string;
   displayName: string;
@@ -8,91 +10,63 @@ export type ChatGPTUser = {
   fullName: string | null;
 };
 
-const USER_ID_HEADER = "oai-authenticated-user-id";
-const USER_EMAIL_HEADER = "oai-authenticated-user-email";
-const USER_FULL_NAME_HEADER = "oai-authenticated-user-full-name";
-const USER_FULL_NAME_ENCODING_HEADER =
-  "oai-authenticated-user-full-name-encoding";
-const PERCENT_ENCODED_UTF8 = "percent-encoded-utf-8";
-const SIGN_IN_PATH = "/signin-with-chatgpt";
-const SIGN_OUT_PATH = "/signout-with-chatgpt";
-const CALLBACK_PATH = "/callback";
-const AUTH_START_PATH = "/auth/start";
+export function supabaseAuthConfig() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  return url && key ? { url, key } : null;
+}
 
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
-  const requestHeaders = await headers();
-  const userId = requestHeaders.get(USER_ID_HEADER);
-  const email = requestHeaders.get(USER_EMAIL_HEADER);
-  if (!userId || !email) return null;
-
-  const encodedFullName = requestHeaders.get(USER_FULL_NAME_HEADER);
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get(USER_FULL_NAME_ENCODING_HEADER) === PERCENT_ENCODED_UTF8
-      ? safeDecodeURIComponent(encodedFullName)
-      : null;
-
+  const config = supabaseAuthConfig();
+  if (!config) return null;
+  const cookieStore = await cookies();
+  const supabase = createServerClient(config.url, config.key, {
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll: (values) => {
+        try {
+          values.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
+        } catch {
+          // Server Components cannot write cookies; route handlers can.
+        }
+      },
+    },
+  });
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user?.email) return null;
+  const fullName = typeof data.user.user_metadata?.full_name === "string"
+    ? data.user.user_metadata.full_name.trim() || null
+    : null;
   return {
-    userId,
-    displayName: fullName ?? email,
-    email,
+    userId: data.user.id,
+    email: data.user.email,
     fullName,
+    displayName: fullName || data.user.email,
   };
 }
 
-export async function requireChatGPTUser(
-  returnTo: string,
-): Promise<ChatGPTUser> {
+export async function requireChatGPTUser(returnTo: string): Promise<ChatGPTUser> {
   const user = await getChatGPTUser();
   if (user) return user;
-
   redirect(chatGPTSignInPath(returnTo));
 }
 
-export function chatGPTSignInPath(returnTo: string): string {
-  const safeReturnTo = safeRelativeReturnPath(returnTo);
-  return `${AUTH_START_PATH}?return_to=${encodeURIComponent(safeReturnTo)}`;
-}
-
-/** Dispatch owns this destination; only the server-side auth gateway uses it. */
-export function chatGPTDispatchSignInPath(returnTo: string): string {
-  const safeReturnTo = safeRelativeReturnPath(returnTo);
-  return `${SIGN_IN_PATH}?return_to=${encodeURIComponent(safeReturnTo)}`;
-}
-
-export function chatGPTSignOutPath(returnTo = "/"): string {
-  const safeReturnTo = safeRelativeReturnPath(returnTo);
-  return `${SIGN_OUT_PATH}?return_to=${encodeURIComponent(safeReturnTo)}`;
-}
-
-function safeRelativeReturnPath(value: string): string {
+export function safeAuthReturnPath(value: string): string {
   if (!value.startsWith("/") || value.startsWith("//")) return "/";
-
-  let url: URL;
   try {
-    url = new URL(value, "https://app.local");
+    const url = new URL(value, "https://app.local");
+    if (url.origin !== "https://app.local") return "/";
+    if (["/auth/start", "/auth/callback", "/auth/logout", "/login"].includes(url.pathname)) return "/";
+    return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/";
   }
-  if (url.origin !== "https://app.local") return "/";
-  if (isReservedAuthPath(url.pathname)) return "/";
-
-  return `${url.pathname}${url.search}${url.hash}`;
 }
 
-function isReservedAuthPath(pathname: string): boolean {
-  return (
-    pathname === SIGN_IN_PATH ||
-    pathname === SIGN_OUT_PATH ||
-    pathname === CALLBACK_PATH ||
-    pathname === AUTH_START_PATH
-  );
+export function chatGPTSignInPath(returnTo: string): string {
+  return `/auth/start?return_to=${encodeURIComponent(safeAuthReturnPath(returnTo))}`;
 }
 
-function safeDecodeURIComponent(value: string): string | null {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
+export function chatGPTSignOutPath(returnTo = "/"): string {
+  return `/auth/logout?return_to=${encodeURIComponent(safeAuthReturnPath(returnTo))}`;
 }
