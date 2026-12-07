@@ -1,0 +1,11 @@
+name = "buddy-ai-d1-proxy"
+main = "worker/d1-proxy.ts"
+compatibility_date = "2026-12-07"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "buddy-ai-db"
+database_id = "5963deae-00ce-4408-8a33-104504a04ac2"
+migrations_dir = "drizzle"
