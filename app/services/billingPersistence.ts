@@ -62,7 +62,7 @@ export function safeBillingReturnPath(value: unknown) {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/dashboard";
   try {
     const url = new URL(value, "https://app.local");
-    if (url.origin !== "https://app.local" || url.pathname.startsWith("/api/") || ["/signin-with-chatgpt", "/signout-with-chatgpt", "/callback"].includes(url.pathname)) return "/dashboard";
+    if (url.origin !== "https://app.local" || url.pathname.startsWith("/api/") || ["/auth/start", "/auth/callback", "/auth/logout", "/login"].includes(url.pathname)) return "/dashboard";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch { return "/dashboard"; }
 }

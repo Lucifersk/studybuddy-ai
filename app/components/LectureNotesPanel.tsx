@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChatGPTUser } from "../chatgpt-auth";
 import type { LectureNotesConcept, LectureNotesDepth, LectureNotesDocument, SavedLectureNotes } from "../services/lectureNotesTypes";
 import { generateLectureNotesRequest, saveLectureNotesRequest, TranscriptionRequestError } from "../services/lectureClient";
@@ -20,6 +20,7 @@ type Props = {
 
 const stages = ["Reading the full transcript…", "Organizing topics and evidence…", "Building Learning Boost…", "Finalizing grounded study notes…"];
 const defaultSettings: Settings = { depth: "standard", subject: "Auto-detect", examType: "General revision", includeBuddyExamples: false };
+const subjectOptions = ["Auto-detect", "Computer Science", "Mathematics", "Physics", "Chemistry", "Biology", "English", "History", "Geography", "Economics", "Business Studies"];
 
 function lines(value: string) { return value.split("\n").map((item) => item.trim()).filter(Boolean); }
 function join(value: string[]) { return value.join("\n"); }
@@ -33,15 +34,22 @@ function blankConcept(): LectureNotesConcept {
   return { title: "New concept", explanation: "", detailedPoints: [], simpleExplanation: "", whyItMatters: "", commonConfusion: null, connections: [], activeRecallQuestions: [""] };
 }
 
+function ReadList({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
+  return <section className="notes-read-section"><h3>{title}</h3><ul>{items.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></section>;
+}
+
 export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, restored, onSignInToSave, onNotesChange }: Props) {
   const [notes, setNotes] = useState<LectureNotesDocument | null>(restored?.notes || initialNotes?.notes || null);
   const [settings, setSettings] = useState<Settings>(restored?.settings || (initialNotes ? { depth: initialNotes.notesDepth, subject: initialNotes.subject, examType: initialNotes.examType, includeBuddyExamples: initialNotes.includeBuddyExamples } : defaultSettings));
+  const [customSubject, setCustomSubject] = useState(!subjectOptions.includes(restored?.settings.subject || initialNotes?.subject || defaultSettings.subject) ? (restored?.settings.subject || initialNotes?.subject || "") : "");
   const [provider, setProvider] = useState(restored?.provider || initialNotes?.provider || "smart-fallback");
   const [model, setModel] = useState<string | null>(restored?.model || initialNotes?.model || null);
   const [status, setStatus] = useState<"idle" | "generating" | "saving" | "saved">("idle");
   const [stage, setStage] = useState(0);
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState<Set<number>>(new Set());
+  const [readingMode, setReadingMode] = useState(Boolean(restored?.notes || initialNotes?.notes));
 
   useEffect(() => {
     if (status !== "generating") return;
@@ -53,7 +61,7 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
     onNotesChange?.(notes ? { notes, settings, provider, model } : null);
   }, [model, notes, onNotesChange, provider, settings]);
 
-  const sourceLabel = useMemo(() => provider === "smart-fallback" ? "Grounded smart fallback" : `${provider === "openai" ? "OpenAI" : "Gemini"}${model ? ` · ${model}` : ""}`, [model, provider]);
+  const sourceLabel = provider === "smart-fallback" ? "Organized from your transcript" : "AI notes from your transcript";
 
   function replace(patch: Partial<LectureNotesDocument>) { setNotes((current) => current ? { ...current, ...patch } : current); setStatus("idle"); }
 
@@ -61,8 +69,8 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
     if (notes && !window.confirm("Generate a new version? Your current notes will stay here unless the new generation finishes successfully.")) return;
     setStatus("generating"); setStage(0); setError("");
     try {
-      const result = await generateLectureNotesRequest({ ...(lectureId ? { lectureId } : { transcript }), ...settings, generationRequestId: crypto.randomUUID() });
-      setNotes(result.notes); setProvider(result.provider); setModel(result.model); setStatus("idle"); setRevealed(new Set());
+      const result = await generateLectureNotesRequest({ ...(lectureId ? { lectureId, transcript } : { transcript }), ...settings, generationRequestId: crypto.randomUUID() });
+      setNotes(result.notes); setProvider(result.provider); setModel(result.model); setStatus("idle"); setRevealed(new Set()); setReadingMode(true);
       trackProductEvent("first_generation_completed", { sourceType: "lecture", studyMode: "lecture-notes" });
       trackProductEvent("first_value_reached", { sourceType: "lecture", studyMode: "lecture-notes" });
     } catch (caught) {
@@ -84,17 +92,33 @@ export function LectureNotesPanel({ user, transcript, lectureId, initialNotes, r
 
   return <section id="lecture-ai-notes" className="lecture-notes-card" aria-labelledby="ai-notes-heading">
     <div className="notes-card-heading"><div><span className="step-label">AI study notes</span><h2 id="ai-notes-heading">Turn this lecture into a learning guide</h2><p>Grounded in the edited transcript. Long lectures are processed section by section with no 2,000-word cap.</p></div>{notes && <span className="notes-source">{sourceLabel}</span>}</div>
-    <div className="notes-controls">
+    {notes && <div className="notes-view-switch"><span>{readingMode ? "Reading view" : "Editing view"}</span><button className="secondary-button" type="button" onClick={() => setReadingMode((current) => !current)}>{readingMode ? "Edit notes" : "Read notes"}</button></div>}
+    {(!notes || !readingMode) && <><div className="notes-controls">
       <label><span>Notes depth</span><select value={settings.depth} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, depth: event.target.value as LectureNotesDepth }))}><option value="concise">Concise</option><option value="standard">Standard</option><option value="detailed">Detailed</option></select></label>
-      <label><span>Subject</span><input value={settings.subject} maxLength={80} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, subject: event.target.value }))} /></label>
+      <div className="notes-subject-control"><label><span>Subject</span><select value={subjectOptions.includes(settings.subject) ? settings.subject : "__custom__"} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, subject: event.target.value === "__custom__" ? customSubject : event.target.value }))}>{subjectOptions.map((subject) => <option key={subject} value={subject}>{subject === "Auto-detect" ? "Auto-detect from transcript" : subject}</option>)}<option value="__custom__">Other subject…</option></select></label></div>
       <label><span>Study context</span><select value={settings.examType} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, examType: event.target.value }))}><option>General revision</option><option>School exam</option><option>University exam</option><option>Competitive exam</option><option>Interview preparation</option><option>Certification exam</option></select></label>
+      {!subjectOptions.includes(settings.subject) ? <input className="notes-subject-extra" aria-label="Custom subject" placeholder="Type your subject" value={settings.subject} maxLength={80} disabled={status === "generating"} onChange={(event) => { setCustomSubject(event.target.value); setSettings((current) => ({ ...current, subject: event.target.value })); }} /> : settings.subject === "Auto-detect" ? <p className="notes-subject-help">Auto-detect reads the lecture transcript to identify its topics. Choose a subject to guide the notes.</p> : null}
       <label className="buddy-example-toggle"><input type="checkbox" checked={settings.includeBuddyExamples} disabled={status === "generating"} onChange={(event) => setSettings((current) => ({ ...current, includeBuddyExamples: event.target.checked }))} /><span>Add clearly labeled Buddy AI examples</span></label>
     </div>
-    <div className="notes-generate-row"><button className="primary-button" type="button" disabled={status === "generating" || !settings.subject.trim() || (!lectureId && !transcript?.trim())} onClick={() => void generate()}>{status === "generating" ? "Generating…" : notes ? "Regenerate notes" : "Generate AI Notes"}</button>{notes && <small>Regeneration never replaces this version until the new one succeeds.</small>}</div>
+    <div className="notes-generate-row"><button className="primary-button" type="button" disabled={status === "generating" || !settings.subject.trim() || (!lectureId && !transcript?.trim())} onClick={() => void generate()}>{status === "generating" ? "Generating…" : notes ? "Regenerate notes" : "Generate AI Notes"}</button>{notes && <small>Regeneration never replaces this version until the new one succeeds.</small>}</div></>}
     {status === "generating" && <div className="notes-progress" role="status"><div><span style={{ width: `${(stage + 1) / stages.length * 100}%` }} /></div><b>{stages[stage]}</b><p>Long transcripts may take a few minutes. Keep this tab open.</p></div>}
     {error && <div className="lecture-error" role="alert"><b>Notes need attention</b><p>{error}</p></div>}
 
-    {notes && <div className="lecture-notes-editor">
+    {notes && readingMode && <div className="lecture-notes-reading">
+      <section className="notes-read-section notes-read-overview"><h3>Overview</h3><p>{notes.overview}</p></section>
+      {notes.keyConcepts.length > 0 && <section className="notes-read-section"><h3>Key concepts</h3><div className="notes-read-concepts">{notes.keyConcepts.map((concept, index) => <article key={`${index}-${concept.title}`}><h4>{index + 1}. {concept.title}</h4><p>{concept.explanation}</p>{concept.detailedPoints.length > 0 && <ul>{concept.detailedPoints.map((point, pointIndex) => <li key={pointIndex}>{point}</li>)}</ul>}{concept.simpleExplanation && <p className="notes-read-simple"><strong>Simply put:</strong> {concept.simpleExplanation}</p>}{concept.whyItMatters && <p><strong>Why it matters:</strong> {concept.whyItMatters}</p>}{concept.commonConfusion && <p><strong>Common confusion:</strong> {concept.commonConfusion}</p>}{concept.connections.length > 0 && <p><strong>Connected to:</strong> {concept.connections.join(", ")}</p>}{concept.activeRecallQuestions.length > 0 && <div className="notes-read-recall"><strong>Think about</strong><ul>{concept.activeRecallQuestions.map((question, questionIndex) => <li key={questionIndex}>{question}</li>)}</ul></div>}</article>)}</div></section>}
+      {notes.definitions.length > 0 && <section className="notes-read-section"><h3>Important definitions</h3><dl>{notes.definitions.map((definition, index) => <div key={`${index}-${definition.term}`}><dt>{definition.term}</dt><dd>{definition.definition}{definition.simpleWords && <span>Simply: {definition.simpleWords}</span>}</dd></div>)}</dl></section>}
+      <ReadList title="Detailed notes" items={notes.detailedNotes} />
+      {notes.lecturerExamples.length > 0 && <section className="notes-read-section"><h3>Lecturer examples</h3>{notes.lecturerExamples.map((example, index) => <article key={index}><h4>{example.title}</h4><p>{example.explanation}</p></article>)}</section>}
+      {notes.buddyExamples.length > 0 && <section className="notes-read-section"><h3>Buddy AI examples</h3>{notes.buddyExamples.map((example, index) => <article key={index}><h4>{example.title}</h4><p>{example.explanation}</p></article>)}</section>}
+      <ReadList title="Important facts" items={notes.importantFacts} />
+      <ReadList title="Lecturer emphasis" items={notes.emphasizedPoints} />
+      <ReadList title="Key takeaways" items={notes.keyTakeaways} />
+      <ReadList title="Unclear in the transcript" items={notes.unclearPoints} />
+      {notes.checkUnderstanding.length > 0 && <section className="notes-read-section"><h3>Check your understanding</h3>{notes.checkUnderstanding.map((question, index) => <article className="notes-read-question" key={index}><p><strong>{index + 1}.</strong> {question.question}</p><button type="button" onClick={() => setRevealed((current) => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; })}>{revealed.has(index) ? "Hide answer" : "Reveal answer"}</button>{revealed.has(index) && <p className="notes-read-simple">{question.answer}</p>}</article>)}</section>}
+      <div className="notes-save-row"><button className="primary-button" type="button" disabled={status === "saving"} onClick={() => void save()}>{status === "saving" ? "Saving…" : status === "saved" ? "✓ Notes saved" : user ? "Save study notes" : "Sign in to save notes"}</button><a className="secondary-button link-button" href="#lecture-study-tools">Generate Flashcards ↓</a></div>
+    </div>}
+    {notes && !readingMode && <div className="lecture-notes-editor">
       <section className="notes-section"><div className="notes-section-heading"><h3>Overview</h3></div><textarea value={notes.overview} onChange={(event) => replace({ overview: event.target.value })} /></section>
       <section className="notes-section"><div className="notes-section-heading"><h3>Key Concepts + Learning Boost</h3><button type="button" onClick={() => replace({ keyConcepts: [...notes.keyConcepts, blankConcept()] })}>＋ Add concept</button></div>
         <div className="concept-editor-list">{notes.keyConcepts.map((concept, index) => <article className="concept-editor" key={`${concept.title}-${index}`}>

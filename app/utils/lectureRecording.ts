@@ -1,7 +1,9 @@
 export const MAX_LECTURE_SECONDS = 90 * 60;
 export const LECTURE_WARNING_SECONDS = 80 * 60;
-export const LECTURE_SEGMENT_SECONDS = 10 * 60;
-export const MAX_TRANSCRIPTION_SEGMENT_BYTES = 20 * 1024 * 1024;
+// Short fixed segments keep each transcription request small while recording continues.
+export const LECTURE_SEGMENT_SECONDS = 30;
+// Leave room for multipart fields/headers under Vercel's 20 MiB body opt-in.
+export const MAX_TRANSCRIPTION_SEGMENT_BYTES = 19 * 1024 * 1024;
 
 export const RECORDING_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -24,6 +26,10 @@ export function formatRecordingTime(seconds: number) {
 
 export function countTranscriptWords(value: string) {
   return value.trim() ? value.trim().split(/\s+/).length : 0;
+}
+
+export function appendTranscriptText(existing: string, addition: string) {
+  return [existing.trim(), addition.trim()].filter(Boolean).join("\n\n");
 }
 
 export function audioExtension(mimeType: string) {

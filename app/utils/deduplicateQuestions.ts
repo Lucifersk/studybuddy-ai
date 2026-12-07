@@ -1,4 +1,4 @@
-import type { Flashcard, QuizQuestion } from "../types";
+import type { Flashcard, QuizQuestion } from "../types.ts";
 
 export const LARGE_PDF_FLASHCARD_LIMIT = 36;
 export const LARGE_PDF_QUIZ_LIMIT = 24;

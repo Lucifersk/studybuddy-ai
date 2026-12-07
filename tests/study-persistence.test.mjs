@@ -113,12 +113,14 @@ function quizPayload(overrides = {}) {
 }
 
 function pdfFlashcardPayload() {
+  const sourceText = "Selected page content about forces motion energy momentum waves and electricity for revision.";
   return {
     clientSaveKey: "save_large_pdf_session_456",
     studySetId: null,
     title: "Physics revision",
     sourceType: "pdf",
-    sourceText: "Selected page content about forces motion energy momentum waves and electricity for revision.",
+    sourceText,
+    sourcePageSpans: [{ pageNumber: 20, start: 0, end: sourceText.length }],
     sourceFileName: "Physics revision.pdf",
     sourcePageCount: 80,
     sourceWordCount: 24_000,
@@ -144,6 +146,7 @@ async function createHarness() {
     const migration = await readFile(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((sql) => sql.trim()).filter(Boolean)) database.sqlite.exec(statement);
   }
+  database.sqlite.exec(await readFile(new URL("../drizzle/0025_study_source_page_spans.sql", import.meta.url), "utf8"));
 
   async function request(path, { identity, method = "GET", body } = {}) {
     if (!identity) return Response.json({ error: "Sign in to save and access study sets." }, { status: 401 });
@@ -268,6 +271,7 @@ test("authenticated study persistence is atomic, ordered, idempotent, and owner-
   assert.equal(pdfSet.studySet.pdfStudyMode, "selected");
   assert.equal(pdfSet.studySet.selectedPageStart, 20);
   assert.equal(pdfSet.studySet.selectedPageEnd, 35);
+  assert.deepEqual(pdfSet.studySet.sourcePageSpans, [{ pageNumber: 20, start: 0, end: pdfFlashcardPayload().sourceText.length }]);
   assert.equal(pdfSet.studySet.studiedWordCount, 4_800);
   assert.deepEqual(pdfSet.flashcards.map((card) => card.position), [0, 1, 2, 3]);
 

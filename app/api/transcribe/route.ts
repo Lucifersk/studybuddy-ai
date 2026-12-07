@@ -5,14 +5,27 @@ import {
   recordTranscriptionSegment,
   reserveTranscriptionRequest,
   validateTranscriptionMetadata,
-} from "../../services/transcriptionUsagePersistence";
-import { UsagePersistenceError } from "../../services/usagePersistence";
-import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../services/usageRoute";
+} from "../../services/transcriptionUsagePersistence.ts";
+import { UsagePersistenceError } from "../../services/usagePersistence.ts";
+import { usageErrorResponse, usageRequestContext, usageResponse, type UsageRequestContext } from "../../services/usageRoute.ts";
 
-export const runtime = "edge";
+export const maxDuration = 60;
 
-const PROVIDER = "openai";
-const DEFAULT_MODEL = "gpt-4o-mini-transcribe";
+type TranscriptionProvider = "groq" | "openai";
+// Keep the route on Vercel's Node runtime so deployments can opt into its
+// larger request-body allowance. Edge functions retain a smaller hard limit.
+const MAX_TRANSCRIPTION_REQUEST_BYTES = 20 * 1024 * 1024;
+
+function chooseTranscriptionProvider(): TranscriptionProvider | null {
+  const selected = (process.env.TRANSCRIPTION_PROVIDER || "auto").trim().toLowerCase();
+  if ((selected === "groq" || selected === "auto") && process.env.GROQ_API_KEY) return "groq";
+  if ((selected === "openai" || selected === "auto") && process.env.OPENAI_API_KEY) return "openai";
+  return null;
+}
+
+export async function GET() {
+  return Response.json({ available: Boolean(chooseTranscriptionProvider()) }, { headers: { "Cache-Control": "no-store" } });
+}
 
 function integerField(form: FormData, key: string) {
   const value = form.get(key);
@@ -27,12 +40,47 @@ function providerMessage(status: number) {
   return "The transcription service couldn't process this audio. Retry while this tab remains open.";
 }
 
+async function readRequestBodyWithinLimit(request: Request) {
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_TRANSCRIPTION_REQUEST_BYTES) {
+    throw new UsagePersistenceError("This audio segment is too large to upload. Shorten the segment and retry.", "transcription_audio_too_large", 413);
+  }
+  if (!request.body) throw new UsagePersistenceError("A recorded audio segment is required.", "invalid_transcription_request", 400);
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_TRANSCRIPTION_REQUEST_BYTES) {
+        await reader.cancel();
+        throw new UsagePersistenceError("This audio segment is too large to upload. Shorten the segment and retry.", "transcription_audio_too_large", 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  const headers = new Headers(request.headers);
+  headers.delete("content-length");
+  headers.delete("transfer-encoding");
+  return new Request(request.url, { method: request.method, headers, body: bytes });
+}
+
 export async function POST(request: Request) {
   let context: UsageRequestContext | null = null;
   let metadata: TranscriptionUsageMetadata | null = null;
   let claimed = false;
   try {
-    const form = await request.formData();
+    const boundedRequest = await readRequestBodyWithinLimit(request);
+    const form = await boundedRequest.formData();
     const audio = form.get("audio");
     const requestId = form.get("transcriptionRequestId");
     if (!(audio instanceof File) || typeof requestId !== "string") {
@@ -52,20 +100,20 @@ export async function POST(request: Request) {
     const requestRow = await claimTranscriptionSegment(context.db, context.actor, metadata);
     claimed = true;
 
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) {
-      throw new UsagePersistenceError("Lecture transcription needs an OpenAI API key before it can run.", "transcription_not_configured", 503);
-    }
-    const model = process.env.OPENAI_TRANSCRIPTION_MODEL || DEFAULT_MODEL;
+    const provider = chooseTranscriptionProvider();
+    if (!provider) throw new UsagePersistenceError("Lecture transcription needs GROQ_API_KEY or OPENAI_API_KEY before it can run.", "transcription_not_configured", 503);
+    const apiKey = provider === "groq" ? process.env.GROQ_API_KEY! : process.env.OPENAI_API_KEY!;
+    const model = provider === "groq" ? process.env.GROQ_TRANSCRIPTION_MODEL || "whisper-large-v3-turbo" : process.env.OPENAI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe";
+    const endpoint = provider === "groq" ? "https://api.groq.com/openai/v1/audio/transcriptions" : "https://api.openai.com/v1/audio/transcriptions";
     const providerForm = new FormData();
     providerForm.append("file", audio, audio.name);
     providerForm.append("model", model);
     providerForm.append("response_format", "json");
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
+    const timeout = setTimeout(() => controller.abort(), process.env.VERCEL === "1" ? 55_000 : 120_000);
     let providerResponse: Response;
     try {
-      providerResponse = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+      providerResponse = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}` },
         body: providerForm,
@@ -80,7 +128,7 @@ export async function POST(request: Request) {
     const result = await providerResponse.json() as { text?: unknown };
     const text = typeof result.text === "string" ? result.text.trim() : "";
     if (!text) throw new UsagePersistenceError("No speech was detected in this segment. Retry in a quieter setting.", "transcription_empty", 422);
-    await recordTranscriptionSegment(context.db, requestRow.id, metadata, PROVIDER, model);
+    await recordTranscriptionSegment(context.db, requestRow.id, metadata, provider, model);
     claimed = false;
     return usageResponse(context, { text, segmentIndex: metadata.segmentIndex });
   } catch (error) {

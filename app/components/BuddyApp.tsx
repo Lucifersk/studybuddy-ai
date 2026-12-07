@@ -8,15 +8,16 @@ import { saveQuizAttemptRequest, saveStudySetRequest } from "../services/studyPe
 import type { ExtractedPdf, Flashcard, GenerationResult, GenerationSettings, PageRange, PdfProcessingProgress, PdfStudyMode, QuizQuestion, StudyMode, StudySetSource } from "../types";
 import { GenerationRequestError, cancelGenerationRequest, completeGenerationRequest, generateStudyMaterial, loadUsageSummary } from "../utils/aiClient";
 import { mergeFlashcardGroups, mergeQuizGroups } from "../utils/deduplicateQuestions";
-import { chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
+import { buildPdfPageSpans, chunkPdfPages, getSelectedPdfPages } from "../utils/pdfChunker";
 import { createDefaultGenerationSettings, distributeGenerationCount, generationSettingsError, parseStoredGenerationSettings, requestSettingsForMode } from "../utils/generationSettings";
 import { PdfChunkProcessingError, processPdfChunksSequentially } from "../utils/processPdfChunks";
-import { countWords, MANUAL_WORD_LIMIT } from "../utils/studyMaterial";
+import { countWords, MANUAL_WORD_LIMIT, takeFirstWords } from "../utils/studyMaterial";
 import { SAMPLE_NOTES, SAMPLE_TITLE } from "../utils/onboardingContent";
 import { trackProductEvent } from "../utils/productAnalytics";
 import type { ExperimentAssignment } from "../services/experimentTypes";
 import { AppHeader } from "./AppHeader";
 import { FlashcardScreen } from "./FlashcardScreen";
+import { StudyChatWorkspace } from "./StudyChatWorkspace";
 import { InputScreen } from "./InputScreen";
 import { LoadingScreen } from "./LoadingScreen";
 import { QuizScreen } from "./QuizScreen";
@@ -25,7 +26,7 @@ import { SaveStudySetPanel, type SaveState } from "./SaveStudySetPanel";
 
 type Screen = "input" | "loading" | "flashcards" | "quiz" | "results";
 type GenerationCache = { key: string; results: GenerationResult[] };
-type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string; onboardingExperiment: ExperimentAssignment<"onboarding_primary_cta"> };
+type Props = { user: ChatGPTUser | null; signInPath: string; signOutPath: string; onboardingExperiment: ExperimentAssignment<"onboarding_primary_cta">; entryMode?: "study" | "chat" };
 type AttemptPersistence = { state: "idle" | "saving" | "saved" | "error"; message: string };
 
 type StudySessionSnapshot = {
@@ -92,7 +93,7 @@ function parseStudySession(raw: string): StudySessionSnapshot | null {
   }
 }
 
-export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }: Props) {
+export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment, entryMode = "study" }: Props) {
   const [screen, setScreen] = useState<Screen>("input");
   const [inputKey, setInputKey] = useState(0);
   const [notes, setNotes] = useState("");
@@ -231,10 +232,10 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
     return pdfData?.extractionMethod === "digital" ? "pdf" as const : "ocr" as const;
   }
 
-  function preserveStudySession() {
+  function preserveStudySession(openChat = false) {
     const snapshot: StudySessionSnapshot = {
       version: 1,
-      screen: screen === "loading" ? "input" : screen,
+      screen: openChat || screen === "loading" ? "input" : screen,
       notes,
       sourceType,
       pdfData,
@@ -350,9 +351,9 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
     const items = nextMode === "flashcards"
       ? mergeFlashcardGroups(results.map((result) => result.items as Flashcard[][][number]), requestedSettings.count)
       : mergeQuizGroups(results.map((result) => result.items as QuizQuestion[][][number]), requestedSettings.count);
-    if (items.length < 4) {
+    if (items.length < requestedSettings.count) {
       await cancelGenerationRequest(generationRequestId);
-      throw new Error("The selected PDF content did not produce enough unique study questions. Try a wider page range.");
+      throw new Error(`The selected PDF produced only ${items.length} unique, source-supported items out of ${requestedSettings.count}. Try a wider page range or request fewer items.`);
     }
     setUsageSummary(await completeGenerationRequest(generationRequestId));
     generationCache.current = null;
@@ -360,7 +361,9 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
     finishGeneration(nextMode, items, generationSource);
   }
 
-  async function generate(nextMode: StudyMode) {
+  async function generate(nextMode: StudyMode, chatNotes?: string) {
+    const generationNotes = chatNotes ?? notes;
+    if (chatNotes) setNotes(chatNotes);
     if (generationBusy.current) return;
     const settingsError = generationSettingsError(generationSettings);
     if (settingsError) {
@@ -379,7 +382,7 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
         await generateLargePdf(nextMode, generationRequestId);
         return;
       }
-      const result = await generateStudyMaterial(notes, nextMode, requestSettingsForMode(generationSettings, nextMode), {
+      const result = await generateStudyMaterial(generationNotes, nextMode, requestSettingsForMode(generationSettings, nextMode), {
         generationRequestId,
         sourceType: usageSource(),
         chunkCount: 1,
@@ -481,13 +484,30 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
 
     const editedSmallPdf = pdfData.totalWordCount <= MANUAL_WORD_LIMIT && countWords(notes) > MANUAL_WORD_LIMIT;
     const pageBasedGeneration = pdfData.totalWordCount > MANUAL_WORD_LIMIT && !editedSmallPdf;
+    const selectedPages = pageBasedGeneration
+      ? pdfStudyMode === "first-2000"
+        ? (() => {
+          let remainingWords = 2000;
+          return pdfData.pages.flatMap((page) => {
+            const text = takeFirstWords(page.text, remainingWords);
+            remainingWords -= countWords(text);
+            return text ? [{ ...page, text }] : [];
+          });
+        })()
+        : getSelectedPdfPages(pdfData, pdfStudyMode, pageRange)
+      : [];
     const studiedText = pageBasedGeneration
-      ? getSelectedPdfPages(pdfData, pdfStudyMode, pageRange).map((page) => page.text).join("\n\n")
+      ? selectedPages.map((page) => page.text).join("\n\n")
       : notes;
+    const sourcePagesForCitation = pageBasedGeneration
+      ? selectedPages
+      : notes === pdfData.combinedText ? pdfData.pages.filter((page) => page.text) : [];
+    const sourcePageSpans = sourcePagesForCitation.length ? buildPdfPageSpans(sourcePagesForCitation) : null;
     return {
       title: studySetTitle.trim(),
       sourceType: "pdf",
       sourceText: studiedText,
+      sourcePageSpans,
       sourceFileName: pdfData.fileName,
       sourcePageCount: pdfData.pageCount,
       sourceWordCount: pdfData.totalWordCount,
@@ -571,7 +591,7 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
       title={studySetTitle}
       onTitleChange={(title) => { setStudySetTitle(title); if (saveState === "error") { setSaveState("idle"); setSaveMessage(""); } }}
       onSave={() => { void ensureStudySetSaved(contentType).catch(() => undefined); }}
-      onAuthNavigate={preserveStudySession}
+      onAuthNavigate={() => preserveStudySession()}
       onPromptShown={() => trackProductEvent("signup_prompt_shown", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: contentType })}
       state={saveState}
       message={saveMessage}
@@ -579,17 +599,19 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
   );
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell ${entryMode === 'chat' && screen === 'input' ? 'buddy-chat-shell' : ''}`}>
       <AppHeader
         user={user}
         signInPath={signInPath}
         signOutPath={signOutPath}
-        onBrandClick={resetSession}
-        onNewStudy={resetSession}
-        onNavigate={preserveStudySession}
+        active={entryMode === "chat" ? "buddy" : "home"}
+        onBuddyNavigate={() => preserveStudySession(true)}
+        onNewStudy={entryMode === "study" ? resetSession : undefined}
+        onNavigate={() => preserveStudySession()}
       />
 
-      {screen === "input" && (
+      <div hidden={screen !== "input"}>
+        {entryMode === "chat" ? <StudyChatWorkspace key={inputKey} notes={notes} pdf={pdfData} pdfStudyMode={pdfStudyMode} pageRange={pageRange} userId={user?.userId} onRestore={(text, pdf) => { clearPdfState(); setNotes(text); if (pdf) handlePdfExtracted(pdf); }} onNewChat={() => { clearPdfState(); setNotes(""); }} onStudy={(mode, text) => void generate(mode, text)}>
         <InputScreen
           key={inputKey}
           notes={notes}
@@ -614,16 +636,42 @@ export function BuddyApp({ user, signInPath, signOutPath, onboardingExperiment }
           onSourceSelected={(selected) => trackProductEvent("source_selected", { sourceType: selected })}
           onboardingExperiment={onboardingExperiment}
         />
-      )}
+        </StudyChatWorkspace> : <InputScreen
+          key={inputKey}
+          notes={notes}
+          setNotes={(value) => { if (value !== SAMPLE_NOTES) sampleActive.current = false; setNotes(value); }}
+          sourceType={sourceType}
+          pdfData={pdfData}
+          pdfStudyMode={pdfStudyMode}
+          setPdfStudyMode={(nextMode) => { setPdfStudyMode(nextMode); generationCache.current = null; }}
+          pageRange={pageRange}
+          setPageRange={(range) => { setPageRange(range); generationCache.current = null; }}
+          onPdfCleared={clearPdfState}
+          onPdfExtracted={handlePdfExtracted}
+          onGenerate={generate}
+          generationSettings={generationSettings}
+          setGenerationSettings={(next) => { setGenerationSettings(next); generationCache.current = null; }}
+          error={error}
+          clearError={() => setError("")}
+          onError={setError}
+          usageSummary={usageSummary}
+          usageLoading={usageLoading}
+          onUseSample={() => { sampleActive.current = true; setNotes(SAMPLE_NOTES); setStudySetTitle(SAMPLE_TITLE); setSourceType("manual"); setError(""); trackProductEvent("first_source_added", { sourceType: "sample" }); }}
+          onSourceSelected={(selected) => trackProductEvent("source_selected", { sourceType: selected })}
+          onboardingExperiment={onboardingExperiment}
+        />}
+      </div>
+      {screen !== "input" && screen !== "loading" && <button className="secondary-button" onClick={() => setScreen("input")}>← Back to {entryMode === "chat" ? "chat" : "study material"}</button>}
       {screen === "loading" && <LoadingScreen mode={mode} progress={processingProgress} />}
       {screen === "flashcards" && <><FlashcardScreen cards={flashcards} onStartOver={resetSession} savePanel={currentSavePanel("flashcards")} onComplete={() => { if (flashcardSessionCompleted.current) return; flashcardSessionCompleted.current = true; trackProductEvent("first_study_session_completed", { sourceType: sampleActive.current ? "sample" : usageSource(), studyMode: "flashcards" }); }} /><div className="first-result-next"><span aria-hidden="true">✓</span><div><b>Your flashcards are ready</b><p>Start with card 1, then build a quiz when you feel ready.</p></div><button className="secondary-button" type="button" onClick={() => void generate("quiz")}>Generate Quiz</button></div></>}
       {screen === "quiz" && <QuizScreen key={attempt} questions={quiz} onComplete={handleQuizComplete} onStartOver={resetSession} savePanel={currentSavePanel("quiz")} />}
       {screen === "results" && <ResultsScreen questions={quiz} answers={answers} onRetry={() => { setAttempt((value) => value + 1); attemptKey.current = freshKey(); quizSubmissionStarted.current = false; setAttemptPersistence({ state: "idle", message: "" }); setScreen("quiz"); }} onNewNotes={resetSession} persistenceMessage={attemptPersistence.message} persistenceWarning={attemptPersistence.state === "error"} showNextAction={Boolean(user) && attemptPersistence.state === "saved"} />}
+      {savedStudySetId && screen !== "input" && screen !== "loading" && <div className="saved-tutor-shortcut"><div><b>Ask anything about these notes or this PDF</b><p>Continue with Buddy in a source-aware chat. Ask follow-ups or request a specific answer length.</p></div><a className="secondary-button link-button" href={`/study/${encodeURIComponent(savedStudySetId)}`}>Ask Buddy →</a></div>}
       {screen === "results" && <div className="learning-insights-intro"><span aria-hidden="true">✦</span><div><b>Learning Insights starts here</b><p>Saved quiz results help Buddy identify stronger and weaker topics over time.</p></div>{user && <a className="secondary-button link-button" href="/progress">View Insights</a>}</div>}
       {(screen === "quiz" || screen === "results") && quiz.length > 0 && <div className="adaptive-inline-cta"><span aria-hidden="true">✦</span><div><b>Want questions that adjust as you answer?</b><p>Adaptive Practice changes difficulty after clear answer streaks.</p></div><button type="button" className="secondary-button" onClick={startAdaptivePractice}>Start Adaptive Practice</button></div>}
 
       {screen !== "input" && screen !== "loading" && (
-        <p className="generation-source">{source === "ai" ? "✦ Generated with AI" : "✦ Smart study mode"} · {user ? (savedStudySetId ? "Saved securely" : "Not saved yet") : "Session only"}</p>
+        <p className="generation-source">{source === "ai" ? "✦ Generated with AI" : "Basic text-based draft · Check every answer against your source"} · {user ? (savedStudySetId ? "Saved securely" : "Not saved yet") : "Session only"}</p>
       )}
     </main>
   );

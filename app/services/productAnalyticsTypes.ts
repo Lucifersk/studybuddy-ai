@@ -16,7 +16,7 @@ export const PRODUCT_ANALYTICS_EVENTS = [
 
 export type ProductAnalyticsEventName = typeof PRODUCT_ANALYTICS_EVENTS[number];
 export type AnalyticsSourceType = "manual_notes" | "pdf" | "ocr_pdf" | "lecture" | "sample";
-export type AnalyticsGenerationType = "flashcards" | "quiz" | "lecture_notes" | "lecture_chapters" | "transcription" | "adaptive_questions";
+export type AnalyticsGenerationType = "flashcards" | "quiz" | "lecture_notes" | "lecture_chapters" | "study_tutor" | "transcription" | "adaptive_questions";
 export type AnalyticsStudyType = "flashcards" | "quiz" | "review" | "adaptive_practice" | "smart_review";
 export type AnalyticsDeviceType = "mobile" | "tablet" | "desktop";
 export type AnalyticsPageName = "landing" | "dashboard" | "new_study" | "lecture_workspace" | "review" | "progress" | "pricing" | "invite" | "settings" | "adaptive" | "mistakes" | "study_plan";

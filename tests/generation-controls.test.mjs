@@ -99,6 +99,38 @@ test("AI output validation removes malformed items and duplicates and enforces t
   assert.equal(quiz[0].correctIndex, 2);
 });
 
+test("AI study material is accepted only with a source quote supporting the question and answer", () => {
+  const source = "Cell membranes regulate movement of substances into and out of cells. Mitochondria release usable energy through cellular respiration.";
+  const card = {
+    question: "What do cell membranes regulate?",
+    answer: "Movement of substances into and out of cells.",
+    sourceQuote: "Cell membranes regulate movement of substances into and out of cells.",
+  };
+  assert.deepEqual(validateGeneratedItems("flashcards", [card], 1, source), [{ question: card.question, answer: card.answer }]);
+  assert.throws(() => validateGeneratedItems("flashcards", [{ ...card, answer: "Photosynthesis in plant cells" }], 1, source), /couldn't verify enough flashcards/i);
+  assert.throws(() => validateGeneratedItems("flashcards", [{ ...card, sourceQuote: "A fact that does not appear in these notes" }], 1, source), /couldn't verify enough flashcards/i);
+  assert.throws(() => validateGeneratedItems("flashcards", [{ ...card, question: "What is this?" }], 1, source), /couldn't verify enough flashcards/i);
+
+  const quiz = {
+    question: "What do mitochondria release?",
+    options: ["Usable energy", "Genetic material", "Proteins", "Waste products"],
+    correctIndex: 0,
+    sourceQuote: "Mitochondria release usable energy through cellular respiration.",
+  };
+  assert.deepEqual(validateGeneratedItems("quiz", [quiz], 1, source), [{ question: quiz.question, options: quiz.options, correctIndex: 0 }]);
+  assert.throws(() => validateGeneratedItems("quiz", [{ ...quiz, correctIndex: 1 }], 1, source), /couldn't verify enough quiz questions/i);
+});
+
+test("source evidence matching tolerates ordinary singular and plural wording", () => {
+  const source = "The cell membrane controls which substances enter and leave a cell.";
+  const card = {
+    question: "What do cell membranes control?",
+    answer: "Movement of substances in and out of cells.",
+    sourceQuote: source,
+  };
+  assert.deepEqual(validateGeneratedItems("flashcards", [card], 1, source), [{ question: card.question, answer: card.answer }]);
+});
+
 test("local fallback respects requested type, count, and practical difficulty wording", () => {
   const easy = { difficulty: "easy", subject: "auto", examType: "general-revision", count: 5 };
   const hard = { ...easy, difficulty: "hard", count: 10 };
@@ -106,9 +138,12 @@ test("local fallback respects requested type, count, and practical difficulty wo
   const quiz = localQuiz(notes, hard);
   assert.equal(cards.length, 5);
   assert.equal(quiz.length, 10);
-  assert.match(cards[0].question, /key fact|What is/);
-  assert.match(quiz[0].question, /applies or distinguishes/);
+  assert.match(cards[0].question, /What are cells\?/i);
+  assert.match(cards[0].answer, /^Cells are the basic structural/);
+  assert.match(quiz[0].question, /about cells is correct/i);
   assert.ok(quiz.every((question) => question.options.length === 4 && new Set(question.options).size === 4 && question.correctIndex >= 0 && question.correctIndex <= 3));
+  assert.equal(quiz[0].options[quiz[0].correctIndex], cards[0].answer);
+  assert.deepEqual(localQuiz("This sentence has detail but no explicit source relationship.", hard), []);
 
   const abundantNotes = Array.from({ length: 45 }, (_, index) => `Concept ${index + 1} explains a distinct scientific principle with enough detail for useful study questions.`).join(" ");
   for (const count of LARGE_PDF_FLASHCARD_COUNTS) assert.equal(localFlashcards(abundantNotes, { ...easy, count }).length, count);
@@ -132,4 +167,13 @@ test("generate API rejects modified-client counts before provider use", async ()
   }));
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /between 5 and 30/);
+});
+
+test("source checking accepts a question naming one concept and short technical answers", () => {
+  const source = "The nucleus stores DNA and coordinates many cellular activities. AI is artificial intelligence used by computers.";
+  const card = { question: "What is the role of the nucleus?", answer: "Stores DNA and coordinates cellular activities", sourceQuote: "The nucleus stores DNA and coordinates many cellular activities." };
+  assert.equal(validateGeneratedItems("flashcards", [card], 1, source).length, 1);
+  const quiz = { question: "Which abbreviation means artificial intelligence?", options: ["AI", "DB", "UI", "OS"], correctIndex: 0, sourceQuote: "AI is artificial intelligence used by computers." };
+  assert.equal(validateGeneratedItems("quiz", [quiz], 1, source).length, 1);
+  assert.throws(() => validateGeneratedItems("quiz", [{ ...quiz, correctIndex: 1 }], 1, source), /couldn't verify enough/);
 });

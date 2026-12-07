@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LARGE_PDF_FLASHCARD_LIMIT, LARGE_PDF_QUIZ_LIMIT, mergeFlashcardGroups, mergeQuizGroups, normalizeQuestion } from "../app/utils/deduplicateQuestions";
-import { chunkPdfPages, getSelectedPdfPages } from "../app/utils/pdfChunker";
-import { processPdfChunksSequentially } from "../app/utils/processPdfChunks";
-import { countWords, isManualMaterialValid, takeFirstWords } from "../app/utils/studyMaterial";
-import type { ExtractedPdf, PdfPage, QuizQuestion } from "../app/types";
+import { LARGE_PDF_FLASHCARD_LIMIT, LARGE_PDF_QUIZ_LIMIT, mergeFlashcardGroups, mergeQuizGroups, normalizeQuestion } from "../app/utils/deduplicateQuestions.ts";
+import { buildPdfPageSpans, chunkPdfPages, getSelectedPdfPages } from "../app/utils/pdfChunker.ts";
+import { processPdfChunksSequentially } from "../app/utils/processPdfChunks.ts";
+import { countWords, isManualMaterialValid, takeFirstWords } from "../app/utils/studyMaterial.ts";
+import type { ExtractedPdf, PdfPage, QuizQuestion } from "../app/types.ts";
 
 const words = (count: number, prefix = "word") => Array.from({ length: count }, (_, index) => `${prefix}${index}`).join(" ");
 const page = (pageNumber: number, wordCount: number): PdfPage => ({ pageNumber, text: words(wordCount, `p${pageNumber}w`), wordCount, extractionMethod: "digital" });
@@ -28,6 +28,17 @@ test("a single long page is safely split near 1,500 words", () => {
   const chunks = chunkPdfPages([page(1, 3200)]);
   assert.deepEqual(chunks.map((chunk) => chunk.wordCount), [1500, 1500, 200]);
   assert.equal(chunks.reduce((total, chunk) => total + chunk.wordCount, 0), 3200);
+});
+
+test("PDF source citations preserve original page numbers and joined-text offsets", () => {
+  assert.deepEqual(buildPdfPageSpans([
+    { pageNumber: 4, text: "First page text." },
+    { pageNumber: 7, text: "" },
+    { pageNumber: 9, text: "Later page text." },
+  ]), [
+    { pageNumber: 4, start: 0, end: 16 },
+    { pageNumber: 9, start: 20, end: 36 },
+  ]);
 });
 
 test("complete, selected range, and first-2,000 PDF modes are deterministic", () => {

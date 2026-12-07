@@ -91,6 +91,7 @@ export type SavedStudySet = {
     title: string;
     sourceType: StudySetSource;
     sourceText: string;
+    sourcePageSpans: Array<{ pageNumber: number; start: number; end: number }> | null;
     sourceFileName: string | null;
     sourcePageCount: number | null;
     sourceWordCount: number;

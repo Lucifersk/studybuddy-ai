@@ -30,12 +30,17 @@ export type PlanFeatures = {
 };
 
 const MB = 1024 * 1024;
+const LOCAL_DEVELOPMENT_TESTING = process.env.NODE_ENV === "development";
+const developmentGenerationLimit = LOCAL_DEVELOPMENT_TESTING ? 1_000 : null;
+const transcriptionTestLimits = LOCAL_DEVELOPMENT_TESTING
+  ? { transcriptionsPerDay: 1_000, transcriptionMinutesPerMonth: 100_000, maxLectureMinutes: 90 }
+  : null;
 
 /** Product allowances shared by server checks and plan-aware UI. */
 export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
-  guest: { aiGenerationsPerDay: 3, transcriptionsPerDay: 1, transcriptionMinutesPerMonth: 15, maxLectureMinutes: 15, lectureChatMessagesPerDay: 5, maxPdfBytes: 5 * MB, maxPdfPages: 30, maxOcrPagesPerPdf: 10, adaptiveSessionsPerDay: 1 },
-  free: { aiGenerationsPerDay: 10, transcriptionsPerDay: 3, transcriptionMinutesPerMonth: 120, maxLectureMinutes: 30, lectureChatMessagesPerDay: 20, maxPdfBytes: 15 * MB, maxPdfPages: 100, maxOcrPagesPerPdf: 30, adaptiveSessionsPerDay: 3 },
-  pro: { aiGenerationsPerDay: 100, transcriptionsPerDay: 20, transcriptionMinutesPerMonth: 1_000, maxLectureMinutes: 90, lectureChatMessagesPerDay: 200, maxPdfBytes: 25 * MB, maxPdfPages: 200, maxOcrPagesPerPdf: 60, adaptiveSessionsPerDay: 20 },
+  guest: { aiGenerationsPerDay: developmentGenerationLimit ?? 3, transcriptionsPerDay: transcriptionTestLimits?.transcriptionsPerDay ?? 1, transcriptionMinutesPerMonth: transcriptionTestLimits?.transcriptionMinutesPerMonth ?? 15, maxLectureMinutes: transcriptionTestLimits?.maxLectureMinutes ?? 15, lectureChatMessagesPerDay: 5, maxPdfBytes: 5 * MB, maxPdfPages: 30, maxOcrPagesPerPdf: 10, adaptiveSessionsPerDay: 1 },
+  free: { aiGenerationsPerDay: developmentGenerationLimit ?? 10, transcriptionsPerDay: transcriptionTestLimits?.transcriptionsPerDay ?? 3, transcriptionMinutesPerMonth: transcriptionTestLimits?.transcriptionMinutesPerMonth ?? 120, maxLectureMinutes: transcriptionTestLimits?.maxLectureMinutes ?? 30, lectureChatMessagesPerDay: 20, maxPdfBytes: 15 * MB, maxPdfPages: 100, maxOcrPagesPerPdf: 30, adaptiveSessionsPerDay: 3 },
+  pro: { aiGenerationsPerDay: developmentGenerationLimit ?? 100, transcriptionsPerDay: transcriptionTestLimits?.transcriptionsPerDay ?? 20, transcriptionMinutesPerMonth: transcriptionTestLimits?.transcriptionMinutesPerMonth ?? 1_000, maxLectureMinutes: transcriptionTestLimits?.maxLectureMinutes ?? 90, lectureChatMessagesPerDay: 200, maxPdfBytes: 25 * MB, maxPdfPages: 200, maxOcrPagesPerPdf: 60, adaptiveSessionsPerDay: 20 },
 };
 
 export const PLAN_FEATURES: Record<PlanType, PlanFeatures> = {

@@ -34,7 +34,9 @@ export async function POST(request: Request) {
     const lectureId = typeof body.lectureId === "string" ? body.lectureId : "";
     if (lectureId) {
       if (!context.actor.userId) throw new UsagePersistenceError("Sign in to generate notes for a saved lecture.", "authentication_required", 401);
-      transcript = (await getLecture(context.db, context.actor.userId, lectureId)).editedTranscript;
+      const savedLecture = await getLecture(context.db, context.actor.userId, lectureId);
+      // Prefer the transcript currently visible in the recorder; edits may not have been saved yet.
+      transcript = typeof body.transcript === "string" ? body.transcript : savedLecture.editedTranscript;
     }
     const input = parseLectureNotesGenerationInput({ ...body, transcript });
     const chunks = chunkLectureTranscript(input.transcript);

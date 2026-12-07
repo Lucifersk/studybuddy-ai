@@ -31,6 +31,7 @@ export type StudySourceInput = {
   title: string;
   sourceType: StudySetSource;
   sourceText: string;
+  sourcePageSpans?: StudySourcePageSpan[] | null;
   sourceFileName: string | null;
   sourcePageCount: number | null;
   sourceWordCount: number;
@@ -43,6 +44,8 @@ export type StudySourceInput = {
   sourceChapterId?: string | null;
   lectureFocus?: LectureStudyFocus;
 };
+
+export type StudySourcePageSpan = { pageNumber: number; start: number; end: number };
 
 export type SaveStudySetInput = StudySourceInput & {
   clientSaveKey: string;
@@ -65,6 +68,7 @@ type StudySetRow = {
   title: string;
   source_type: StudySetSource;
   source_text: string;
+  source_page_spans_json: string | null;
   source_file_name: string | null;
   source_page_count: number | null;
   source_word_count: number;
@@ -273,6 +277,7 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
     title: requiredString(row.title, "Title", 120),
     sourceType,
     sourceText: requiredString(row.sourceText, "Source text", MAX_SOURCE_CHARS),
+    sourcePageSpans: parseSourcePageSpans(row.sourcePageSpans, String(row.sourceText).length, sourceType, Number(row.sourcePageCount) || null),
     sourceFileName: nullableString(row.sourceFileName, "Source filename", 255),
     sourcePageCount: nullableInteger(row.sourcePageCount, "Source page count", 1, 100),
     sourceWordCount: integerValue(row.sourceWordCount, "Source word count", 1, 500_000),
@@ -307,6 +312,34 @@ export function parseSaveStudySetInput(value: unknown): SaveStudySetInput {
   if (sourceType !== "lecture" && parsed.lectureId) throw new StudyPersistenceError("Lecture metadata is invalid for this source.", 400);
   if (sourceType !== "lecture" && parsed.sourceChapterId) throw new StudyPersistenceError("Lecture chapter metadata is invalid for this source.", 400);
   return parsed;
+}
+
+function parseSourcePageSpans(value: unknown, sourceLength: number, sourceType: StudySetSource, pageCount: number | null): StudySourcePageSpan[] | null {
+  if (value === null || value === undefined) return null;
+  if (sourceType !== "pdf" || !Array.isArray(value) || value.length > 100) throw new StudyPersistenceError("PDF source page map is invalid.", 400);
+  let previousEnd = 0;
+  let previousPage = 0;
+  const spans = value.map((candidate): StudySourcePageSpan => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) throw new StudyPersistenceError("PDF source page map is invalid.", 400);
+    const row = candidate as Record<string, unknown>;
+    const pageNumber = integerValue(row.pageNumber, "PDF page number", 1, pageCount || 100);
+    const start = integerValue(row.start, "PDF page start", 0, sourceLength);
+    const end = integerValue(row.end, "PDF page end", 1, sourceLength);
+    if (start < previousEnd || end <= start || pageNumber <= previousPage) throw new StudyPersistenceError("PDF source page map is invalid.", 400);
+    previousEnd = end;
+    previousPage = pageNumber;
+    return { pageNumber, start, end };
+  });
+  return spans;
+}
+
+function parseStoredSourcePageSpans(value: string | null, sourceLength: number): StudySourcePageSpan[] | null {
+  if (!value) return null;
+  try {
+    return parseSourcePageSpans(JSON.parse(value), sourceLength, "pdf", 100);
+  } catch {
+    return null;
+  }
 }
 
 export function parseQuizAttemptInput(value: unknown): SaveQuizAttemptInput {
@@ -344,6 +377,7 @@ function sourceValues(input: SaveStudySetInput): unknown[] {
     input.title,
     input.sourceType,
     input.sourceText,
+    input.sourcePageSpans ? JSON.stringify(input.sourcePageSpans) : null,
     input.sourceFileName,
     input.sourcePageCount,
     input.sourceWordCount,
@@ -405,7 +439,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   const now = Date.now();
   if (studySetId) {
     const statements = [
-      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, extraction_method = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      db.prepare("UPDATE study_sets SET title = ?, source_type = ?, source_text = ?, source_page_spans_json = ?, source_file_name = ?, source_page_count = ?, source_word_count = ?, extraction_method = ?, pdf_study_mode = ?, selected_page_start = ?, selected_page_end = ?, studied_word_count = ?, generation_settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
         .bind(...sourceValues(input), now, studySetId, userId),
       ...contentStatements(db, input, studySetId, userId, now, true),
     ];
@@ -417,7 +451,7 @@ export async function saveStudySet(db: D1DatabaseLike, userId: string, rawInput:
   }
 
   studySetId = crypto.randomUUID();
-  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_file_name, source_page_count, source_word_count, extraction_method, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+  const insert = db.prepare("INSERT INTO study_sets (id, user_id, client_save_key, title, source_type, source_text, source_page_spans_json, source_file_name, source_page_count, source_word_count, extraction_method, pdf_study_mode, selected_page_start, selected_page_end, studied_word_count, generation_settings_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(studySetId, userId, input.clientSaveKey, ...sourceValues(input), now, now);
   const link = input.sourceType === "lecture" && input.lectureId && input.sourceChapterId
     ? db.prepare("INSERT INTO chapter_study_sets (chapter_id, study_set_id, lecture_id, user_id, focus, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(input.sourceChapterId, studySetId, input.lectureId, userId, input.lectureFocus || "balanced", now, now)
@@ -572,6 +606,7 @@ export async function getStudySet(db: D1DatabaseLike, userId: string, id: string
       title: studySet.title,
       sourceType: studySet.source_type,
       sourceText: studySet.source_text,
+      sourcePageSpans: parseStoredSourcePageSpans(studySet.source_page_spans_json, studySet.source_text.length),
       sourceFileName: studySet.source_file_name,
       sourcePageCount: studySet.source_page_count,
       sourceWordCount: studySet.source_word_count,

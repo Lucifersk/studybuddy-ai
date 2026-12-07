@@ -12,11 +12,11 @@ export function AuthNav({ user, signInPath, signOutPath, onAuthNavigate }: Props
   if (user) {
     return (
       <div className="topbar-actions">
-        <span className="auth-account" aria-label={`Signed in as ${user.email}`} title={user.email}>
+        <a className="auth-account" href="/settings/profile" aria-label={`Edit profile for ${user.email}`} title="Edit your profile" onClick={onAuthNavigate}>
           <i aria-hidden="true" />
-          <span><small>Account</small><b>{user.email}</b></span>
-        </span>
-        <a className="auth-link" href={signOutPath} onClick={onAuthNavigate}>Log out</a>
+          <span><small>Profile</small><b>{user.fullName || user.email}</b></span>
+        </a>
+        <form method="post" action={signOutPath} onSubmit={onAuthNavigate}><button className="auth-link" type="submit">Log out</button></form>
       </div>
     );
   }

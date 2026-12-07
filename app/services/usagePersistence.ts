@@ -22,7 +22,7 @@ type GenerationRequestRow = {
   id: string;
   actor_key: string;
   client_request_id: string;
-  generation_type: "flashcards" | "quiz" | "lecture-notes" | "lecture-chapters";
+  generation_type: "flashcards" | "quiz" | "lecture-notes" | "lecture-chapters" | "study-tutor";
   source_type: UsageSourceType;
   plan: PlanType;
   usage_date: string;
@@ -45,6 +45,7 @@ function analyticsSource(source: UsageSourceType): AnalyticsSourceType {
 }
 
 function analyticsGeneration(type: GenerationRequestRow["generation_type"]): AnalyticsGenerationType {
+  if (type === "study-tutor") return "study_tutor";
   return type === "lecture-notes" ? "lecture_notes" : type === "lecture-chapters" ? "lecture_chapters" : type;
 }
 
@@ -71,8 +72,11 @@ function nextUtcReset(now: number) {
   return new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), current.getUTCDate() + 1)).toISOString();
 }
 
-export function actorForGuest(guestId: string): UsageActor {
-  return { actorKey: `guest:${guestId}`, guestId, userId: null, plan: "guest" };
+export function actorForGuest(guestId: string, quotaKey?: string): UsageActor {
+  // A stable, server-derived quota key prevents resetting the browser cookie
+  // from resetting anonymous AI allowances. Keep guestId separately for
+  // session attribution and linking anonymous work after sign-in.
+  return { actorKey: quotaKey ? `guest-ip:${quotaKey}` : `guest:${guestId}`, guestId, userId: null, plan: "guest" };
 }
 
 export function actorForUser(userId: string, plan: PlanType): UsageActor {
@@ -134,7 +138,7 @@ export function validateGenerationUsageMetadata(value: GenerationUsageMetadata):
   if (!value || !requestIdPattern(value.generationRequestId)) {
     throw new UsagePersistenceError("Generation request ID is invalid.", "invalid_generation_request", 400);
   }
-  if (value.generationType !== "flashcards" && value.generationType !== "quiz" && value.generationType !== "lecture-notes" && value.generationType !== "lecture-chapters") {
+  if (value.generationType !== "flashcards" && value.generationType !== "quiz" && value.generationType !== "lecture-notes" && value.generationType !== "lecture-chapters" && value.generationType !== "study-tutor") {
     throw new UsagePersistenceError("Generation type is invalid.", "invalid_generation_request", 400);
   }
   if (value.sourceType !== "manual" && value.sourceType !== "pdf" && value.sourceType !== "ocr" && value.sourceType !== "lecture") {

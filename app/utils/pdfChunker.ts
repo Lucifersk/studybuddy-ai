@@ -1,7 +1,17 @@
-import type { ExtractedPdf, PageRange, PdfPage, PdfStudyMode } from "../types";
-import { countWords, takeFirstWords } from "./studyMaterial";
+import type { ExtractedPdf, PageRange, PdfPage, PdfStudyMode } from "../types.ts";
+import { countWords, takeFirstWords } from "./studyMaterial.ts";
 
 export const PDF_CHUNK_TARGET = 1500;
+
+export function buildPdfPageSpans(pages: Array<Pick<PdfPage, "pageNumber" | "text">>) {
+  let offset = 0;
+  return pages.flatMap((page) => {
+    const start = offset;
+    const end = start + page.text.length;
+    offset = end + 2;
+    return page.text ? [{ pageNumber: page.pageNumber, start, end }] : [];
+  });
+}
 
 export type PdfChunk = {
   text: string;

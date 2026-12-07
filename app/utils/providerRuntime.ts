@@ -1,7 +1,7 @@
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 90_000;
 
 export class ProviderConfigurationError extends Error {
-  constructor(message = "AI generation is not configured for this deployment. Add an OpenAI or Gemini API key, then try again.") {
+  constructor(message = "AI generation is not configured for this deployment. Add a Groq, OpenAI, or Gemini API key, then try again.") {
     super(message);
     this.name = "ProviderConfigurationError";
   }
